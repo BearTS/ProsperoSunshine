@@ -15,7 +15,9 @@ import os
 import sys
 import time
 
-PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "web", "page")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PAGE = os.path.join(ROOT, "src", "web", "page")
+APP_ICON = os.path.join(ROOT, "app", "sce_sys", "icon0.png")
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8790
 STATE = sys.argv[2] if len(sys.argv) > 2 else "busy"
 NOW = int(time.time())
@@ -176,6 +178,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(LOG, "text/plain; charset=utf-8")
         if path.startswith("/api/"):
             return self.reply(json.dumps({"error": "not in the mock"}), code=404)
+        if path == "/icon0.png":
+            with open(APP_ICON, "rb") as f:
+                return self.reply(f.read(), "image/png")
         name = {"/": "index.html", "/app.js": "app.js", "/style.css": "style.css"}.get(path)
         if not name:
             return self.reply("", "text/plain", 404)

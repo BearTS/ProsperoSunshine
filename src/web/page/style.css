@@ -77,7 +77,8 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
   display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem;
   padding: .75rem 16px; background: var(--card); border-bottom: 1px solid var(--line);
 }
-.brand { display: grid; }
+.brand { display: flex; align-items: center; gap: .5rem; }
+.brand img { flex: none; }
 .tabs { display: flex; gap: .25rem; flex-wrap: wrap; }
 .tabs button { border-color: transparent; background: transparent; }
 .tabs button[aria-selected="false"]:hover { border-color: var(--control-line); }
