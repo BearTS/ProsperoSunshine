@@ -1,6 +1,6 @@
 # ProsperoSunshine Roadmap
 
-Stand: 25. November 2026, nach Release 0.6.7. Dieses Dokument sagt, was als Nächstes kommt. Was ausgeliefert ist, steht in
+Stand: 29. November 2026, nach Release 0.6.10. Dieses Dokument sagt, was als Nächstes kommt. Was ausgeliefert ist, steht in
 `CHANGELOG.md`, was live geprüft ist, in `STATUS.md` (Kurzfassung und „Offen und bekannte Grenzen“). Ziel und Regeln für das
 PS5-Backend: `PLAN.md`. Bei Widersprüchen gilt für Fakten `STATUS.md`, für Reihenfolge und Abnahme dieses Dokument.
 
@@ -49,12 +49,15 @@ nur ein erfolgreicher Build.
    beginnt der Stream gleich in 1080p. Außerdem die abgelehnte Ausgabe merken, damit der nächste Stream ohne den
    Umweg über den Arbitrator (bis 6,4 s) direkt 1080p öffnet. Skalieren auf die Stream-Größe bräuchte ein Feld im
    Capture-Record, das nicht bekannt ist.
-7. **Ruhemodus** mit offenem Spiel und laufendem Stream: Der Neustart der Dienste endet dort nicht in `host ready`
-   (`docs/status-archive.md`, „Stand 30. Oktober 2026“). Das ist zu klären. Offen sind außerdem das Aufwecken per Controller
-   und der einmalige Hänger im ersten Test. Wecken aus Moonlight geht nicht (`docs/status-archive.md`, „Wecken aus
-   Moonlight“, Issue #10). Tests nur nach Rückfrage.
+7. **Ruhemodus: ausgeschlossen** (Entscheidung des Besitzers, 29. November 2026). Er ist nicht unterstützt und gehört nicht
+   zur Zusage für 1.0; die README sagt das unter „Known limits“. Der Stand bleibt, wie er ist: Der Host startet seine Dienste
+   nach dem Aufwachen neu (`wait_or_ports_lost`), mit offenem Spiel und laufendem Stream endet das nicht in `host ready`
+   (`docs/status-archive.md`, „Stand 30. Oktober 2026“), und der einmalige Hänger im ersten Test ist ungeklärt. Wecken aus
+   Moonlight geht nicht (`docs/status-archive.md`, „Wecken aus Moonlight“, Issue #10). Weitere Tests sind nicht geplant,
+   der Code für den Neustart der Dienste bleibt.
 8. **Längere Spielsitzung** in 4K mit HEVC in Moonlight: Am 3. November 2026 lief sie beim Besitzer länger ohne Probleme
-   (Bericht, Logs nicht ausgewertet). Ein ausgewertetes Log einer mehrstündigen Sitzung fehlt noch.
+   (Bericht, Logs nicht ausgewertet). Am 29. November 2026 sagt der Besitzer, dass mehrstündige Sitzungen inzwischen
+   ohne Ausfall liefen; das ist sein Bericht, kein ausgewertetes Log, und steht darum nicht in `STATUS.md`.
 9. **Weitere Clients (P9.6):** Steam Deck und Shield sind ungeprüft. Co-op mit echtem Moonlight auf mehreren Geräten ist von
    einem Tester belegt (vier Spieler auf 10.20, Issue #11), hier nur mit dem Testclient. Noch ungeprüft ist, wie Moonlight auf
    dem Handy die Meldung bei falschem Dynamikbereich zeigt.
@@ -158,18 +161,22 @@ nur ein erfolgreicher Build.
     des Hosts das Rumble.
 20. **IPv6** (Issue 64, `address_family = both`, seit 0.6.7 für IPv4 und IPv6): im Heimnetz über die link-lokale Adresse
     gemessen, auch mit Moonlight für Linux (dessen Kommandozeile die Adresse nur aus seiner eigenen Konfiguration nimmt).
-    Offen: ein Stream von außen, Moonlight auf anderen Geräten, und warum die Testkonsole keine weitere IPv6-Adresse
-    annimmt (ob die PS5 das überhaupt tut, entscheidet, ob der Weg für Nutzer ohne öffentliche IPv4-Adresse taugt).
+    Ein Nutzer meldet einen Stream von außen über eine globale Adresse (Issue 64: Firmware 12.20, HEVC 1080p60, 0.6.10);
+    seine PS5 nimmt also eine an. Hier nicht messbar, weil die Testkonsole keine weitere IPv6-Adresse annimmt. Bleibt
+    experimentell (Entscheidung des Besitzers, 29. November 2026): keine eigenen Messungen geplant, Berichte von Nutzern
+    kommen in die README.
 21. **Fehlerkorrektur über das Internet** (`internet_fec_percentage`, seit 0.6.7): mit künstlichem Verlust gemessen
     (`STATUS.md`, „Fehlerkorrektur bei Verlust“). Offen: Berichte von echten Wegen (Mobilfunk, Tailscale), andere Bitraten,
-    und ob 40 % dort den kleineren Bildanteil wert sind. Davon hängt ab, ob der Wert ab Werk leer bleibt.
+    und ob 40 % dort den kleineren Bildanteil wert sind. Davon hängt ab, ob der Wert ab Werk leer bleibt. Eigene Messungen
+    auf echten Wegen sind nicht geplant (29. November 2026); bis Berichte kommen, bleibt der Wert ab Werk leer.
 22. **Verlust ohne Keyframe** (`reference_frame_invalidation` in `sunshine.conf`, ab Werk aus; seit 0.6.8): Bei HEVC nennt der
     Client die verlorenen Bilder, und der Encoder macht mit einem P-Bild weiter, das an einem Bild vor dem Verlust hängt,
     statt mit einem IDR (`docs/re/encoder-options.md`, Abschnitt 5; `src/video/loss_recovery.hpp`). Auf 13.00 mit dem
     Testclient und Moonlight für Linux gemessen: bei 6 % Paketverlust 4 bis 5 IDRs je 30 s statt 17 bis 21, längste Lücke 67
     bis 69 ms statt 97 bis 104 ms (`STATUS.md`, „Verlust ohne Keyframe, Text im Hintergrund und echtes Moonlight“). Offen, und
     der Grund für „aus“: die Hardware-Decoder der Geräte (Windows, Android, iOS, Fernseher), 4K, andere Firmware, ein Weg mit
-    langer Laufzeit. Danach: ob der Schalter in App und Webseite gehört und ob er ab Werk an sein kann.
+    langer Laufzeit. Danach: ob der Schalter in App und Webseite gehört und ob er ab Werk an sein kann. Bleibt experimentell
+    und ab Werk aus (29. November 2026): Die Geräte dafür fehlen hier.
 23. **Ein Stream, dessen `/launch` die Mario-64-Demo startet** (Konsolenrunde p73, 0.6.9 genauso, 4 von 4 Versuchen): Die erste
     Öffnung der Aufnahme fällt in den Moduswechsel `0x138 → 0 → 0x140`, gibt nach 25 Wiederholungen (etwa 2 s) mit
     `0x81950008` auf, und die Sitzung endet mit `PS5 capture failed to start: -1`. Etwa 1 s später ist `0x140` da. p36 bekam für
@@ -185,6 +192,19 @@ Aus den Meilensteinen (`docs/roadmap-archive.md`, „Meilensteine“) gilt weite
 unterstützt ist. Fertig, wenn es eine Liste geprüfter Firmwares und Clients gibt, eine mehrstündige Sitzung in mindestens zwei
 Spielen ohne Ausfall gelaufen ist, der Ruhemodus belegt oder klar ausgeschlossen ist und jemand ohne Vorwissen den Host nach
 Anleitung aus dem Store neu installiert hat.
+
+Stand der vier Punkte am 29. November 2026:
+
+- **Liste geprüfter Firmwares und Clients:** in Arbeit. Sie trennt, was hier gemessen ist, was ein Mitwirkender gemessen hat
+  und was Nutzer melden (`docs/firmware-matrix.md`, Kurzfassung in der README).
+- **Mehrstündige Sitzung:** erfüllt nach dem Bericht des Besitzers (Punkt 8).
+- **Ruhemodus:** ausgeschlossen (Punkt 7).
+- **Neuinstallation ohne Vorwissen:** erfüllt nach dem Bericht des Besitzers: Mehrere Nutzer haben den Host ohne Hilfe aus
+  dem Store installiert und gestreamt.
+
+Davor kommen noch zwei Dinge: die Pads, die mit ihrem Gerät gehen (Punkt 13, PR 66), und der Stream, dessen `/launch` ein
+Spiel startet (Punkt 23). Nicht Teil der Zusage und weiter experimentell: IPv6, die Fehlerkorrektur über das Internet und
+der Verlust ohne Keyframe (Punkte 20 bis 22).
 
 Erledigt seit 0.1.0: 60 fps, Moonlight-Discovery per mDNS, HEVC, HDR, 1440p und 4K, Modi unter 1080p, Rumble, Lichtleiste
 und adaptive Trigger, mehrere Spieler und ein eigener Modus je Gerät über den zweiten Aufnahmekanal, Tastatur und Maus, die

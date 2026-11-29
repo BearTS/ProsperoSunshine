@@ -398,7 +398,8 @@ Tips:
   20 % a stream that loses 3 % of its packets lost 8 of 1800 frames, at 5 % it lost 40 and at 10 % it lost 359; with
   40 % it lost 0, 4 and 32, and the picture got a fifth fewer bits. With 10 % it lost 36, 246 and 937. So leave it
   alone on a clean path, and try 40 where the picture breaks up; loss in bursts is helped less (at 10 % loss in runs
-  of 8 packets, 40 % still lost a third of the frames, 20 % a little more). The host reads it when it starts.
+  of 8 packets, 40 % still lost a third of the frames, 20 % a little more). The host reads it when it starts. The
+  numbers come from loss made on purpose, not from a real path, so take the Internet value as experimental.
 - **Going on after a lost frame without a keyframe** (experimental, HEVC only): `reference_frame_invalidation = 1` in
   `sunshine.conf`. A frame that can't be rebuilt normally costs a keyframe, a large picture that a lossy path may lose
   again. With the line, a device whose decoder can do it tells the host which frames it lost, and the encoder goes on
@@ -470,7 +471,9 @@ Where the provider gives no public IPv4 address, IPv6 may be a way in without a 
 0.6.7-beta.3 that line made the host IPv6 only, and Moonlight over IPv4 no longer reached it.)
 
 - Measured on 13.00 inside the home network only, over the console's link-local address: pairing held, and H.264 streamed
-  without a missing frame, while IPv4 clients streamed as before. A stream from outside is **not tested**.
+  without a missing frame, while IPv4 clients streamed as before. A stream from outside is **not tested here**. One user
+  reports it working from another network over a global address (issue 64: firmware 12.20, HEVC at 1080p60, on 0.6.10).
+- It stays experimental: there is no console with a global IPv6 address to measure it on.
 - The console needs a global IPv6 address for it. The test console had only a link-local one, in a network whose PC has
   global ones, so check what yours has before you count on this.
 - There is no NAT in front of IPv6: the router's firewall has to let the stream ports through to the console (TCP 47984,
@@ -567,10 +570,12 @@ If you try it from outside, an issue with `sunshine.log` and what happened helps
 - Moonlight knows only the classic two-motor rumble. Games that drive the DualSense's haptics instead send nothing to your
   controller, unless **Vibration** in the app's Settings turns those haptics into a rough two-motor rumble (see below).
   Whether your device vibrates also depends on the Moonlight client.
-- Rest mode is young. The host starts its services again after waking, which worked in two tests on the home screen, with no
-  game open and no stream running. With a game open and a stream running, the console and the game came back in one test, but the
-  host stayed unreachable until it was restarted. In an earlier test without this, the console hung after waking and had to be
-  switched off at the power button; the cause is unknown. To be safe, turn the console off instead.
+- **Rest mode is not supported.** Turn the console off instead, or leave it on. The host does start its services again after
+  waking, which worked in two tests on the home screen, with no game open and no stream running. With a game open and a
+  stream running, the console and the game came back in one test, but the host stayed unreachable until it was restarted.
+  In an earlier test, before the host did that, the console hung after waking and had to be switched off at the power
+  button; the cause is unknown. No more is planned here, so if the host doesn't answer after rest mode, restart it from
+  the app or restart the console.
 - Adaptive triggers work with Moonlight on a PC and a DualSense; the other official clients ignore them. A user reports them
   working with R3VALATiON's Artemis fork on Android and a DualSense over Bluetooth. Only Teardown has been tested. If a stream
   ends during an effect, the trigger stays stiff until you connect again, because Moonlight doesn't reset it.
