@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The queue under test is the one Sunshine's input uses on the PS5 (patch 0047). The worker below is its
-// passthrough_queued_messages: up to 32 packets a turn, a handover that is owed before each of them (patch 0050), then it
-// hands itself on through the task queue, which here is a list the test runs step by step, so that a task can be put in
-// front of or behind another at will.
+// passthrough_queued_messages: up to 32 packets a turn, a handover that is owed before each of them (patch 0050; there
+// one step with taking the packet, under a lock, which one thread can't show), then it hands itself on through the task
+// queue, which here is a list the test runs step by step, so that a task can be put in front of or behind another at
+// will.
 #include "input/input_transport.hpp"
 #include <cassert>
 #include <deque>

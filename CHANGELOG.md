@@ -66,6 +66,8 @@ removing a device with a launch on its way, 13.00.
   - Shift, Ctrl or Alt held when a stream ended or was taken over by a reconnect stayed counted as held: the next
     stream's capitals could lose their Shift, and with all three held every key was tried as a shortcut until each was
     pressed again.
+  - A left mouse button released in a stream's last hundredth of a second (a touch screen or an absolute mouse) stayed
+    down on the console, and that device's next stream lost its right-button drag.
   - A game resumed or started in the moment the last stream ended was streamed while the host had already marked it
     stopped: nothing to resume later, nothing shown as running. A launch on its way to a stream now keeps it.
   - Quit from one device while another device's stream was just being admitted could close that stream, or the game
