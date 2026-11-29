@@ -80,10 +80,12 @@ nur ein erfolgreicher Build.
     only play“.
     - **Wer hält welches Profil (nicht veröffentlicht; auf 10.20 gemessen ist, was in `STATUS.md` unter „Pads gehen mit
       ihrem Gerät“ steht, alles Übrige hier nicht):** Die Pads eines Geräts gehen jetzt mit
-      seiner letzten Sitzung, auch wenn ein anderes Gerät weiter streamt (Sunshine-Patches 0045 bis 0049: Ende von
-      Sitzungen außerhalb der Slot-Sperre, Eingaben nur von der Sitzung, der die Eingabe gehört, ein Start auf dem Weg zur
-      Sitzung hält die App, `/cancel` entscheidet einmal; `src/control/session_end.hpp`, `session_run.hpp`,
-      `src/input/input_transport.hpp`, `pad_release.hpp`); die Webseite hat den Reiter „Players“ und
+      seiner letzten Sitzung, auch wenn ein anderes Gerät weiter streamt (Sunshine-Patches 0045 bis 0051: Ende von
+      Sitzungen außerhalb der Slot-Sperre, Eingaben nur von der Sitzung, der die Eingabe gehört, und was die alte Sitzung
+      hielt, wird bei der Übernahme losgelassen, ein Start auf dem Weg zur Sitzung hält die App und lässt nur seinen
+      eigenen Halt los, `/cancel` entscheidet einmal, und ein Quit, das nur der Start eines anderen Geräts aufhielt, wirkt,
+      wenn dieser Start ohne Stream endet; `src/control/session_end.hpp`, `session_run.hpp`,
+      `src/input/input_transport.hpp`, `input_handover.hpp`, `pad_release.hpp`); die Webseite hat den Reiter „Players“ und
       „Release controller“ (`SEATS`, `LINKS`, `RELEASEPADS`). Anlass war ein Vorfall auf der Konsole eines Mitwirkenden (PR 66): Ein Gerät mit freier
       Profilwahl streamte unbeaufsichtigt weiter, ein zweites verband sich und trennte sich wieder, danach nahm das Spiel
       den DualSense an der Konsole nicht an. Logs davon gibt es nicht. **Vermutungen, keine Befunde:**
@@ -102,11 +104,6 @@ nur ein erfolgreicher Build.
         einem Spieler am Fernseher das Profil nimmt oder ihn abmeldet, ist offen.
       - *Das Spiel nach dem neuen Pad.* Ein Gerät, das später zurückkommt, bekommt ein neues Pad im selben Profil. Ob ein
         Spiel dabei pausiert oder die Konsole wieder fragt (freie Profilwahl), ist nicht gemessen.
-      - *Grenze, so gewollt: Quit, während der Start eines anderen Geräts wartet, und das Gerät kommt nie.* Der Quit beendet
-        nur die eigenen Streams, weil der Start die App hält. Läuft der Start nach 10 s ab, wird die App als beendet
-        markiert, das Spiel aber nicht geschlossen, auch mit `close_game_on_quit` nicht: Der Quit ist dann vorbei. Die
-        andere Reihenfolge schloss das Spiel unter einem Gerät, das unterwegs war. Falls das stört: den Quit merken und das
-        Spiel schließen, wenn der Start abläuft und nichts übrig ist.
     - **Drei Messungen dazu, auf der Konsole** (von 1 und 2 ist gemessen, was ohne DualSense, ohne Spiel vorne und mit
       einem Gerät mit eigenen Profilen geht; der Rest steht aus):
       1. *Zurückgebliebenes Pad oder laufender Stream.* A mit freier Wahl streamt, B kommt dazu (einmal im selben Profil,

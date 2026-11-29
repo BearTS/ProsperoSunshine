@@ -55,22 +55,21 @@ removing a device with a launch on its way, 13.00.
     first and its controllers a moment later: a session of the same device starting in between lost its controllers.
   - A device that reconnected while its old session was still ending had the buttons and keys it was holding let go
     when the old session finished. An ending session now leaves its input alone once a later session of the same device
-    has taken it over. What the old session itself held (a key, a mouse button, the keyboard pad's stick) is let go as
-    the new one takes over, and only that device's: another device's keys stay down (Sunshine patch 0050).
+    has taken it over. What the old session itself held (a key, a mouse button, the keyboard's controller, the
+    gamepads) is let go once as the new one takes over, and only that device's: another device's keys stay down
+    (Sunshine patches 0047 and 0050).
   Ending sessions also no longer waits for them while holding the lock a starting session needs.
-- **More of the same, around a reconnect and around Quit** (Sunshine patches 0047 to 0049):
+- **More of the same, around a reconnect and around Quit** (Sunshine patches 0047 to 0049 and 0051):
   - What a device's old session had queued or timed still acted on its new one: a press passed on late, a held Select
     turning into PS, a key repeating. And after a device's controllers were removed, packets still waiting could put
-    one back for a moment. An input now takes only the packets and timers of the session it belongs to, and what the
-    old session still held (keys, mouse buttons, the keyboard's controller, the gamepads) is let go once as the new one
-    takes over.
+    one back for a moment. An input now takes only the packets and timers of the session it belongs to.
   - A game resumed or started in the moment the last stream ended was streamed while the host had already marked it
     stopped: nothing to resume later, nothing shown as running. A launch on its way to a stream now keeps it.
   - Quit from one device while another device's stream was just being admitted could close that stream, or the game
-    under it. Quit now decides once, on what is there after the quitting device's own streams are gone. A limit that
-    comes with it: if you quit while another device's launch still waits for its Moonlight and that device never comes,
-    the game you started stays open, also with `close_game_on_quit`; the host only marks the app stopped when the
-    launch gives up after 10 s.
+    under it. Quit now decides once, on what is there after the quitting device's own streams are gone. If all that
+    kept the game was another device's launch and that device never comes, the Quit acts once its launch times out: the
+    stream app ends and, with **Quit closes game** on, the game closes as the Quit alone would have closed it (Sunshine
+    patch 0051).
   - A stream that was ended in the instant it came up could be miscounted, after which the host no longer noticed the
     last stream ending.
 - **A device you removed could still start one more stream.** A launch it had been granted just before, waiting for its

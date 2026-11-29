@@ -1,0 +1,110 @@
+ProsperoSunshine: a Quit kept by another device's launch acts once that launch goes without a stream
+
+Since patch 0048, /cancel from a device while another device's launch is on its way to a session ends only the quitting
+device's own sessions: the app, and the game, are kept for the device about to come. If that device never came, its
+launch timed out 10 s later and the app was marked stopped, but nothing closed the game: with close_game_on_quit on, the
+game the quitting device had started stayed open after it quit.
+
+The RTSP server now remembers such a Quit (src/control/session_end.hpp, RememberedQuits), under the lock of its slots:
+only a Quit that a launch alone kept, as with another device's session there the Quit alone wouldn't have ended
+anything either. If the device on its way comes (its session takes a slot at ANNOUNCE), the Quit is forgotten and
+nothing more closes. If its launch goes without a session instead (it times out, its request is refused, its device
+quits or is removed) and nothing else is left, the look at what is left (end_sessions) ends the app as before, and then
+does what /cancel would have done for the Quit alone: proc::close_game_on_quit with the quitting device's certificate,
+so the policy (the device that started the game, or one trusted with every app) decides as it would have. That runs
+after the slots' lock is released, as in /cancel. One line at info level says when a remembered Quit acts, and one when
+it is forgotten. Every way a launch goes is followed by that look, so a Quit is never left remembered with nothing
+held; at the host's shutdown a launch still on its way keeps the app, and a remembered Quit doesn't act then.
+
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -1924,6 +1924,8 @@ namespace nvhttp {
+     // to quit ends the app as before. One decision under the lock of the RTSP server's slots (rtsp.h, quit_client):
+     // counting the other devices' sessions first and ending every session and the app afterwards closed a session that
+     // was admitted in between, and the app under it.
++    // If only another device's launch on its way kept the app, and that launch goes without a stream, the RTSP server
++    // does then what this quit would have done alone, closing the game included (patch 0051).
+     if (!rtsp_stream::quit_client(client->cert)) {
+       BOOST_LOG(info) << "Quit from one device while another streams or is about to: ending only its stream"sv;
+       return;
+--- a/src/rtsp.cpp
++++ b/src/rtsp.cpp
+@@ -715,6 +715,9 @@ namespace rtsp_stream {
+      * one RTSP has only just admitted, or a launch on its way to one, keeps the app. Counting the other clients first and
+      * ending everything afterwards (and the app after that) closed a session admitted in between.
+      *
++     * If only another client's launch on its way kept the app, the quit is remembered (patch 0051, RememberedQuits): should
++     * that launch go without a session and nothing else be left, end_sessions does what the quit would have done alone.
++     *
+      * @param cert The quitting client's certificate.
+      * @return Whether nothing was left: the app ended, and the game is the caller's to close where the policy says so.
+      */
+@@ -723,7 +726,7 @@ namespace rtsp_stream {
+         return stream::session::client_cert(slot) == cert;
+       });
+       drop_launch_of(cert);
+-      return end_sessions(ended, cert, true);
++      return end_sessions(ended, cert, true, true);
+     }
+ #endif
+ 
+@@ -796,9 +799,10 @@ namespace rtsp_stream {
+      * @param sessions The sessions to end; empty afterwards.
+      * @param client A client whose kept gamepads go as well if it has no slot left, also without a session here.
+      * @param sweep Look at what the slots hold even when no session ended here (everything was asked to end).
++     * @param quits `client` quits (/cancel): if only a launch on its way keeps the app, the quit is remembered.
+      * @return Whether nothing was left, no slot and no launch on its way to one: the session app ended.
+      */
+-    bool end_sessions(sessions_t &sessions, std::string_view client = {}, bool sweep = false) {
++    bool end_sessions(sessions_t &sessions, std::string_view client = {}, bool sweep = false, bool quits = false) {
+       if (sessions.empty() && client.empty() && !sweep) {
+         return false;
+       }
+@@ -813,6 +817,16 @@ namespace rtsp_stream {
+       }
+       sessions.clear();
+ 
++      // A device quit while another device's launch was on its way, and that launch went without a session: once nothing
++      // is left, its Quit does what it would have done alone (patch 0051). Declared before the lock, this runs after the
++      // lock is released, as /cancel does it: the policy looks at the paired devices, and closing the game takes a while.
++      std::vector<std::string> quits_due;
++      auto act_on_quits = util::fail_guard([&quits_due]() {
++        for (const auto &cert : quits_due) {
++          BOOST_LOG(info) << "A Quit that waited for another device's launch acts now: that launch went without a stream and nothing is left"sv;
++          proc::close_game_on_quit(cert);
++        }
++      });
+       auto lg = _session_slots.lock();
+       const auto slots = slot_clients();
+       std::sort(ended.begin(), ended.end());
+@@ -829,6 +843,10 @@ namespace rtsp_stream {
+       // and ANNOUNCE there is no slot yet, and the last stream ending then marked the app stopped under the session
+       // about to start.
+       const bool last = prospero::last_session_gone(slots.size(), _launches.held());
++      if (quits) {
++        _quits.quit(std::string(client), slots.size(), _launches.held());
++      }
++      quits_due = _quits.due(last);
+       if (last) {
+         // "PS5 Screen" has nothing to pause: the console keeps running without a client (patch 0006).
+         proc::proc.terminate();
+@@ -961,6 +979,11 @@ namespace rtsp_stream {
+         return false;
+       }
+       _session_slots->emplace(session);
++      // The device a quit kept the app for has come (patch 0051): the quit is forgotten, nothing more closes.
++      if (!_quits.empty()) {
++        BOOST_LOG(info) << "A Quit that waited for another device's launch is forgotten: a stream came"sv;
++        _quits.arrived();
++      }
+       BOOST_LOG(info) << "New streaming session started [active sessions: "sv << _session_slots->size() << ']';
+       return true;
+     }
+@@ -1034,6 +1057,7 @@ namespace rtsp_stream {
+ #ifdef __SCE__
+     prospero::Revocations _revoked;  ///< The clients removed lately; read and written under the lock of _session_slots.
+     prospero::LaunchReservations _launches;  ///< The launches on their way to a session; under the same lock.
++    prospero::RememberedQuits _quits;  ///< Quits a launch of another client kept from ending the app; under the same lock.
+ #endif
+ 
+     boost::asio::io_context io_context;

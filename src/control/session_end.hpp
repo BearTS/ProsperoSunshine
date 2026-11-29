@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // What goes with a stream session that ends, decided apart from Sunshine's code so that the tests can run it (Sunshine
-// patches 0045 and 0046 ask here; tests/session_end_test.cpp).
+// patches 0045, 0046, 0048 and 0051 ask here; tests/session_end_test.cpp).
 //
 // Sunshine keeps a client's input, with its gamepads, by the client's certificate, so that a session that resumes gets
 // its gamepads back. Three things end at different times: a session (its slot in the RTSP server), a client's input, and
@@ -78,6 +78,38 @@ private:
     bool waiting_ = false;
     std::uint32_t id_ = 0;
     std::string cert_;
+};
+
+// The Quits a launch of another client kept from ending the app (Sunshine patch 0051). /cancel from a device while
+// another device's launch is on its way to a session ends only the quitting device's own sessions: the app, and the
+// game, are kept for the device about to come. If it comes (a session takes a slot), the Quit is forgotten and nothing
+// more happens. If its launch goes without a session instead (it times out, its request is refused, its device quits
+// or is removed) and nothing is left, the host does what the Quit would have done alone: the app ends, and with
+// close_game_on_quit the game closes where the policy lets the quitting device close it. Only a Quit that a launch alone
+// kept is remembered: with another device's session there, the Quit alone wouldn't have ended anything either. The RTSP
+// server keeps one of these under the lock of its slots.
+class RememberedQuits {
+public:
+    // A client quit. `slots` and `launch_held`: what was left once its own sessions and its own launch had gone.
+    void quit(const std::string &cert, std::size_t slots, bool launch_held) {
+        if (cert.empty() || slots != 0 || !launch_held) return;
+        for (const std::string &known : certs_)
+            if (known == cert) return;
+        certs_.push_back(cert);
+    }
+    // A session took a slot: the device the app was kept for came.
+    void arrived() { certs_.clear(); }
+    // The look at what is left (end_sessions): when nothing is (`last`), the remembered Quits act now, once each.
+    std::vector<std::string> due(bool last) {
+        if (!last) return {};
+        std::vector<std::string> due;
+        due.swap(certs_);
+        return due;
+    }
+    bool empty() const { return certs_.empty(); }
+
+private:
+    std::vector<std::string> certs_;
 };
 
 // Whether an ending session may reset its input. `input_transport` is what the input answers to now (its feedback

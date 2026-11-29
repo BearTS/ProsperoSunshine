@@ -4,6 +4,8 @@
 #include <cassert>
 #include <memory>
 #include <set>
+#include <string>
+#include <vector>
 using namespace prospero;
 
 namespace {
@@ -298,6 +300,52 @@ int main() {
         assert(!launches.waiting_for("a"));                  // A quits: there is nothing of A's to drop
         assert(!launches.settled(7));                        // and an id of A's from before lets go of nothing
         assert(launches.waiting_for("b") && !last_session_gone(0, launches.held()));
+    }
+
+    // A Quit while another device's launch is on its way (patch 0051). Device A quits while B's launch waits: A's own
+    // sessions end, the app and the game stay. B never comes, its launch times out: nothing is left, and A's Quit acts as
+    // it would have alone, once.
+    {
+        LaunchReservations launches;
+        RememberedQuits quits;
+        launches.granted(4, "b");
+        quits.quit("a", 0, launches.held());  // /cancel from A: no slot left, B's launch holds
+        assert(!quits.empty());
+        // A look meanwhile: B's launch still holds.
+        assert(quits.due(last_session_gone(0, launches.held())).empty());
+        launches.settled(4);  // B's launch times out
+        const auto due = quits.due(last_session_gone(0, launches.held()));
+        assert(due == std::vector<std::string>{"a"});
+        assert(quits.empty() && quits.due(true).empty());  // once
+    }
+
+    // B does come: its session takes a slot, and A's Quit is forgotten. Nothing closes when B's stream ends later.
+    {
+        RememberedQuits quits;
+        quits.quit("a", 0, true);
+        quits.arrived();  // B's ANNOUNCE
+        assert(quits.empty() && quits.due(true).empty());
+    }
+
+    // Another device's session was there when A quit: the Quit alone wouldn't have ended anything, so it isn't
+    // remembered, also when a launch was on its way too. Nor is a Quit that ended everything itself (its caller closes).
+    {
+        RememberedQuits quits;
+        quits.quit("a", 1, true);
+        quits.quit("a", 1, false);
+        quits.quit("a", 0, false);
+        quits.quit("", 0, true);
+        assert(quits.empty());
+    }
+
+    // Two devices quit while B's launch waits: each is remembered once, and both act when it lapses, as the policy may let
+    // only one of them close the game.
+    {
+        RememberedQuits quits;
+        quits.quit("a", 0, true);
+        quits.quit("c", 0, true);
+        quits.quit("a", 0, true);
+        assert((quits.due(true) == std::vector<std::string>{"a", "c"}));
     }
     return 0;
 }
