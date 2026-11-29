@@ -1,0 +1,107 @@
+ProsperoSunshine: a session counts as running before RUNNING is published
+
+Patch 0045 made a session STARTING until its start is done. Two things were still out of order at the end of
+session::start on the PS5:
+
+- RUNNING was published before the session was counted among the running ones. A stop and join that came in right
+  then (whoever ends sessions waits for exactly this moment) took it off the count before it was on it: the unsigned
+  count wrapped, the end of the last session was never seen again, and the start then counted a session that had left.
+- The ping timeout was written a second time after the control thread could already see the session, which reads it for
+  every session it knows.
+
+start(), stop() and join() now go by src/control/session_run.hpp: the session is counted, then RUNNING is published;
+stop() waits while a session is being set up, without a lock, and tells whether it stopped it; join() leaves the count.
+The timeout is set once, before the session is handed to the control thread.
+
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -39,6 +39,7 @@
+ #include "thread_safe.h"
+ #include "utility.h"
+ #include "video/frame_pacing.hpp"
++#include "control/session_run.hpp"
+ 
+ constexpr int IDX_START_A = 0;  ///< Control-stream message index for the first stream-start packet.
+ constexpr int IDX_START_B = 1;  ///< Control-stream message index for the second stream-start packet.
+@@ -2349,6 +2350,10 @@
+ 
+   namespace session {
+     std::atomic_uint running_sessions;  ///< Running sessions.
++#ifdef __SCE__
++    /// ProsperoSunshine: a session's states for src/control/session_run.hpp, which start(), stop() and join() go by.
++    constexpr prospero::RunStates<state_e> run_states {state_e::STOPPED, state_e::STOPPING, state_e::STARTING, state_e::RUNNING};
++#endif
+ 
+     /**
+      * @brief Platform handle returned from stream setup.
+@@ -2410,9 +2415,17 @@
+      * @brief Stop the active streaming session and prevent new packets from being queued.
+      */
+     void stop(session_t &session) {
++#ifdef __SCE__
++      // Waits while the session is being set up, then stops a running one (src/control/session_run.hpp). No lock is held
++      // here: start() asks for the RTSP server's slots itself.
++      const bool already_stopping = !prospero::stop_when_started(session.state, run_states, [] {
++        std::this_thread::sleep_for(1ms);
++      });
++#else
+       while_starting_do_nothing(session.state);
+       auto expected = state_e::RUNNING;
+       auto already_stopping = !session.state.compare_exchange_strong(expected, state_e::STOPPING);
++#endif
+       if (already_stopping) {
+         return;
+       }
+@@ -2474,7 +2487,7 @@
+       // The session app and the kept gamepads end with the last slot of the RTSP server (rtsp.cpp, end_sessions), not
+       // with the last running session: a session that is being set up has a slot and its input already but doesn't
+       // count here yet, and ending them now took the input from under it.
+-      if (--running_sessions == 0) {
++      if (prospero::leave_running(running_sessions)) {
+         display_device::revert_configuration();
+         platf::streaming_will_stop();
+       }
+@@ -2515,7 +2528,7 @@
+       if (!session.broadcast_ref) {
+ #ifdef __SCE__
+         // No longer being set up, and it never ran: join() has nothing to wait for.
+-        session.state.store(state_e::STOPPED, std::memory_order_release);
++        prospero::start_failed(session.state, run_states);
+ #endif
+         return -1;
+       }
+@@ -2549,17 +2562,24 @@
+       session.audio.peer.address(addr);
+       session.audio.peer.port(0);
+ 
++#ifndef __SCE__
++      // On the PS5 it was set above, before the control thread could see the session. Written again here, that thread,
++      // which reads it for every session it knows, read it while it changed.
+       session.pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
++#endif
+ 
+       session.audioThread = std::jthread {audioThread, &session};
+       session.videoThread = std::jthread {videoThread, &session};
+ 
+ #ifdef __SCE__
++      // Counted among the running sessions first, RUNNING second (src/control/session_run.hpp): published first, a stop
++      // and join that came in right then took the session off the count before it was on it.
+       session.ran = true;
+-      session.state.store(state_e::RUNNING, std::memory_order_release);
++      if (prospero::publish_running(session.state, run_states, running_sessions)) {
++        platf::streaming_will_start();
++      }
+ #else
+       session.state.store(state_e::RUNNING, std::memory_order_relaxed);
+-#endif
+ 
+       // If this is the first session, invoke the platform callbacks
+       if (++running_sessions == 1) {
+@@ -2568,6 +2588,7 @@
+         system_tray::update_tray_playing(proc::proc.get_last_run_app_name());
+ #endif
+       }
++#endif
+ 
+       return 0;
+     }
