@@ -56,13 +56,16 @@ removing a device with a launch on its way, 13.00.
   - A device that reconnected while its old session was still ending had the buttons and keys it was holding let go
     when the old session finished. An ending session now leaves its input alone once a later session of the same device
     has taken it over. What the old session itself held (a key, a mouse button, the keyboard's controller, the
-    gamepads) is let go once as the new one takes over, and only that device's: another device's keys stay down
-    (Sunshine patches 0047 and 0050).
+    gamepads) is let go once as the new one takes over, where that device pressed it, also on its own keyboard and
+    mouse, and only what that device pressed: another device's keys stay down (Sunshine patches 0047 and 0050).
   Ending sessions also no longer waits for them while holding the lock a starting session needs.
-- **More of the same, around a reconnect and around Quit** (Sunshine patches 0047 to 0049 and 0051):
+- **More of the same, around a reconnect and around Quit** (Sunshine patches 0047 to 0052):
   - What a device's old session had queued or timed still acted on its new one: a press passed on late, a held Select
     turning into PS, a key repeating. And after a device's controllers were removed, packets still waiting could put
     one back for a moment. An input now takes only the packets and timers of the session it belongs to.
+  - Shift, Ctrl or Alt held when a stream ended or was taken over by a reconnect stayed counted as held: the next
+    stream's capitals could lose their Shift, and with all three held every key was tried as a shortcut until each was
+    pressed again.
   - A game resumed or started in the moment the last stream ended was streamed while the host had already marked it
     stopped: nothing to resume later, nothing shown as running. A launch on its way to a stream now keeps it.
   - Quit from one device while another device's stream was just being admitted could close that stream, or the game

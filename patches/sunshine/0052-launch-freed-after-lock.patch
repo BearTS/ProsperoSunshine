@@ -1,0 +1,57 @@
+ProsperoSunshine: a launch that is dropped is freed after the slots' lock
+
+Since patch 0048 the launch that waits for its client is taken out under the lock of the RTSP server's slots: at its
+timeout, and when its client quits or is removed. The launch object was freed there too. It can hold the last reference
+to the stream's ports (a client that got as far as SETUP and then left, with no session running): letting go of that
+stops the broadcast and joins its four threads, with the slots' lock held all the while. None of those threads waits
+for that lock then, so nothing hung, but everything that needs it (a /launch being answered, ANNOUNCE, the stream list)
+waited for the joins. The dropped launch now outlives the lock in both places.
+
+--- a/src/rtsp.cpp
++++ b/src/rtsp.cpp
+@@ -614,18 +614,22 @@ namespace rtsp_stream {
+         if (ec) {
+           return;
+         }
++        // The launch outlives the lock (patch 0052): it may hold the last reference to the stream's ports, and letting
++        // go of that stops the broadcast and joins its four threads, which is not for under the slots' lock.
++        std::shared_ptr<launch_session_t> dropped;
+         {
+           // Only the launch this timer was armed for, taken out and let go in one step: a handler that was already on
+           // its way when that launch got its session must not discard the one raised after it.
+           auto lg = _session_slots.lock();
+-          const auto pending = launch_event.view(0s);
+-          if (!pending || pending->id != launch_id) {
++          dropped = launch_event.view(0s);
++          if (!dropped || dropped->id != launch_id) {
+             return;
+           }
+-          BOOST_LOG(debug) << "Event timeout: "sv << pending->unique_id;
++          BOOST_LOG(debug) << "Event timeout: "sv << dropped->unique_id;
+           launch_event.pop(0s);
+           _launches.settled(launch_id);
+         }
++        dropped.reset();
+         // No client came: the launch no longer holds the app, and nothing else would end it on the PS5. Whether
+         // anything is left is looked at under the slots' lock (end_sessions), as for a session that ends: counting
+         // the sessions here and ending the app afterwards ended it under a launch granted in between.
+@@ -698,14 +702,16 @@ namespace rtsp_stream {
+     void drop_launch_of(std::string_view cert) {
+       // By the launch that is in the queue, under the slots' lock (session_raise): letting go of the hold here and
+       // taking "whatever waits" out afterwards could take another client's launch, granted in between, and its timer.
++      // The launch itself is freed after the lock, as at its timeout (patch 0052).
++      std::shared_ptr<launch_session_t> dropped;
+       auto lg = _session_slots.lock();
+-      const auto pending = launch_event.view(0s);
+-      if (!pending || pending->client_cert != cert || !_launches.waiting_for(cert)) {
++      dropped = launch_event.view(0s);
++      if (!dropped || dropped->client_cert != cert || !_launches.waiting_for(cert)) {
+         return;
+       }
+       raised_timer.cancel();
+       launch_event.pop(0s);
+-      _launches.settled(pending->id);
++      _launches.settled(dropped->id);
+     }
+ 
+     /**

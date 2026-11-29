@@ -1,4 +1,4 @@
-ProsperoSunshine: what a session held is let go through that session, and only what its own input holds
+ProsperoSunshine: what a session held is let go through that session, and only what its own input pressed
 
 A client's input is kept by its certificate and taken over by its next session (rebind_input). Since patch 0046 the old
 session's end no longer resets an input a later session took over, and since patch 0047 its last packets are dropped,
@@ -9,32 +9,48 @@ reset_input_state, as a session's end does. Two things were left:
   with profiles of its own that has a controller on the console presses on its own keyboard and mouse there
   (kbm_for_input), and those only let go when they leave with the device's last controller. At a handover the
   controller stays, so a key such a device held when its network dropped stayed down until it was tapped again.
-- reset_input_state lets go of every key and mouse button Sunshine counts as held, whoever holds it: a device that
+- reset_input_state lets go of every key and mouse button Sunshine counts as held, whoever pressed it: a device that
   came back let go of what another device was holding at that moment.
 
-rebind_input now calls let_go_at_handover instead: the keys and mouse buttons this input holds come up through the
-session before, where it pressed them (its device's own keyboard and mouse, or the shared ones), and not one that
-another client's input holds too (src/input/input_handover.hpp), as Sunshine counts a key held once, whoever holds it.
-The keyboard pad's state and its timer and the gamepads are let go as before. A release of the left button that still
-waits out its 10 ms delay (absolute mouse) is done at the handover too: its task would find its session over and do
-nothing. The key repeat needs no cancelling: it keeps the epoch it was started in (patch 0047) and stops by itself, so
-another client's repeat goes on.
+rebind_input now calls let_go_at_handover instead: the keys and mouse buttons this input pressed come up through the
+session before, where it pressed them (its device's own keyboard and mouse, or the shared ones). Sunshine counts a key
+as held once, for the client that pressed it first, so a key another client pressed is not among them and stays down;
+one that two clients hold comes up at the first one's handover, as it does when the first of them lets go. The keyboard
+pad's state and its timer and the gamepads are let go as before. The key repeat needs no cancelling: it keeps the epoch
+it was started in (patch 0047) and stops by itself, so another client's repeat goes on.
 
-Not the new session's input: the handover runs on the input thread, which takes its tasks in order, and it is queued in
-input::alloc, before the new session can send anything. One line at info level says that the handover happened and how
-many keys and buttons it let go of.
+Three more things around the handover, from a review of the above:
+
+- The handover comes before the new session's first packet whatever the order of the input thread's tasks. It was a
+  task queued when the next session bound the input, and from that bind on the queue hands out the new session's
+  packets: a worker's turn that was still running (one packet can take long: a keyboard or pad being added), or one
+  queued earlier and held up, passed them on ahead of the handover, which then let go of what they had just pressed.
+  Binding the input and leaving the handover are one step now (input::alloc), and the input thread does a handover that
+  is owed before it passes on the next packet, from that task or from the worker, whichever comes first (take_over).
+- The left button's delayed release (10 ms, absolute mouse) no longer checks whose the input is. Patch 0047 made it do
+  nothing once its session had lost the input; run between the next session's bind and its handover, it left the
+  button down with nobody to release it. The release is owed either way, and it already does nothing when left was
+  pressed again. One still waiting at the handover is cancelled and done there.
+- Which modifiers a client holds (Shift, Ctrl, Alt, and the shortcut flags made from them) is forgotten when its keys
+  are let go, at a handover and at a session's end. Left set, the next session's keys got no Shift of their own, and
+  with all three held each key was tried as a Sunshine shortcut until every modifier was pressed and released again.
+
+One line at info level says that the handover happened and how many keys and buttons it let go of.
 
 --- a/src/input.cpp
 +++ b/src/input.cpp
-@@ -37,6 +37,7 @@ extern "C" {
- #include "input.h"
- #include "input/keyboard_pad.hpp"
- #include "control/session_end.hpp"
-+#include "input/input_handover.hpp"
- #include "input/input_transport.hpp"
- #include "input/profile_list_edit.hpp"
- #include "input/title_profile.hpp"
-@@ -416,7 +417,9 @@ namespace input {
+@@ -339,6 +339,10 @@ namespace input {
+     /// a worker task has them (src/input/input_transport.hpp). It replaces input_queue, its lock and input_task_scheduled:
+     /// a client's kept input is taken over by its next session, and what the old one queued or timed must not act on it.
+     prospero::TransportQueue<platf::feedback_queue_t, std::vector<uint8_t>> packets;
++    /// The handover a later session's alloc left to be done on the input thread, with the lock that makes binding the
++    /// input and leaving the handover one step (ProsperoSunshine, take_over).
++    std::mutex handover_mutex;
++    safe::mail_t handover;
+ 
+     thread_pool_util::ThreadPool::task_id_t mouse_left_button_timeout {};  ///< Mouse left button timeout.
+ 
+@@ -416,7 +420,9 @@ namespace input {
    }
  
    void reset_gamepads(const std::shared_ptr<input_t> &input);
@@ -45,7 +61,7 @@ many keys and buttons it let go of.
  
    /**
     * @brief Destroy the virtual gamepads owned by retained input sessions.
-@@ -465,16 +468,19 @@ namespace input {
+@@ -465,16 +471,19 @@ namespace input {
     * @param mail Mailbox for the resumed stream connection.
     */
    void rebind_input(const std::shared_ptr<input_t> &input, const safe::mail_t &mail) {
@@ -69,7 +85,93 @@ many keys and buttons it let go of.
  #endif
  
      for (int client_index = 0; client_index < input->gamepads.size(); ++client_index) {
-@@ -2741,6 +2747,83 @@ namespace input {
+@@ -490,6 +499,28 @@ namespace input {
+     }
+   }
+ 
++  /**
++   * @brief Does the handover a later session left for this input, if one is owed.
++   *
++   * ProsperoSunshine: on the input thread. input::alloc binds the input to the new session and leaves the handover in one
++   * step; it is done once, by the task alloc queues or by the worker before a packet, whichever comes first, so no packet
++   * of the new session is passed on ahead of it. A session that came and went before its handover was done is skipped:
++   * the next one's handover takes the input from the session that last had it.
++   *
++   * @param input Retained input state.
++   */
++  void take_over(const std::shared_ptr<input_t> &input) {
++    safe::mail_t mail;
++    {
++      std::lock_guard lock {input->handover_mutex};
++      mail = std::move(input->handover);
++      input->handover = nullptr;
++    }
++    if (mail) {
++      rebind_input(input, mail);
++    }
++  }
++
+   /**
+    * @brief Apply shortcut based on VKEY
+    * @param keyCode The VKEY code
+@@ -1238,12 +1269,11 @@ namespace input {
+      * when the last mouse coordinates were absolute
+      */
+     if (button == BUTTON_LEFT && release && !input->mouse_left_button_timeout) {
+-      auto f = [input, release, epoch = input->packets.epoch()]() {
+-        // ProsperoSunshine: not for a session that no longer has this input.
+-        if (!input->packets.current(epoch)) {
+-          input->mouse_left_button_timeout = nullptr;
+-          return;
+-        }
++      auto f = [input, release]() {
++        // ProsperoSunshine: also when its session no longer has this input. The button came up and its release is
++        // owed: skipped here (patch 0047), nothing released it when this ran between a later session's bind and its
++        // handover. The case it would be wrong in, a later session that pressed left again, is the check below, and a
++        // release still waiting at the handover is cancelled and done there (let_go_at_handover).
+         if (auto left_released = mouse_press[BUTTON_LEFT]; left_released) {
+           // Already released left button
+           return;
+@@ -2635,6 +2665,11 @@ namespace input {
+     // Bound each turn so other task-pool work can run during sustained input.
+     constexpr std::size_t packets_per_task = 32;
+     for (std::size_t processed = 0; processed < packets_per_task; ++processed) {
++      // ProsperoSunshine: a handover that is owed comes before the next packet. From a later session's bind on, pop()
++      // hands out that session's packets, while the task for its handover may still wait behind this turn (one that
++      // was running, or one queued earlier and held up by another client's work): passed on first, they were let go
++      // of by the handover right after they had pressed.
++      take_over(input);
+       if (!passthrough_next_message(input)) {
+         return;
+       }
+@@ -2726,6 +2761,22 @@ namespace input {
+     }
+   }
+ 
++  /**
++   * @brief Forgets which modifiers the client holds, after its keys were let go.
++   *
++   * ProsperoSunshine: they are kept per client and only a key's own release cleared them. Left set after a session that
++   * ended or was taken over with Shift held, the next session's keys got no Shift of their own; with Ctrl, Alt and Shift
++   * held, each of its keys was tried as a Sunshine shortcut until every modifier was pressed and released again.
++   *
++   * @param input The input whose keys were just let go.
++   */
++  void forget_modifiers(input_t &input) {
++    input.shift_keys = {};
++    input.control_keys = {};
++    input.alt_keys = {};
++    input.shortcutFlags = 0;
++  }
++
+   /**
+    * @brief Reset all pressed input state for a disconnected stream.
+    *
+@@ -2738,9 +2789,70 @@ namespace input {
+     input->keyboard_pad_failed = false;  // the next stream of this client tries for a pad again
+     input->shared_keys.reset();
+     input->shared_buttons = {};
++    forget_modifiers(*input);
      reset_gamepads(input);
    }
  
@@ -79,38 +181,19 @@ many keys and buttons it let go of.
 +   *
 +   * ProsperoSunshine: since patches 0046 and 0047 the session before neither resets the input at its end nor gets its
 +   * last packets passed on, and its releases may be among them. Runs on the input thread, from rebind_input, before the
-+   * new session's first packet. Like reset_input_state, but only this input's keys and mouse buttons come up, not one that
-+   * another client's input holds too (src/input/input_handover.hpp): Sunshine counts a key as held once, whoever holds
-+   * it. They come up through the session before, where it pressed them (its device's own keyboard and mouse, or the
-+   * shared ones). Its key repeat kept the epoch it was over with (patch 0047) and does nothing; a release of the left
-+   * button that still waits out its delay is done here.
++   * new session's first packet (take_over). Like
++   * reset_input_state, but only the keys and mouse buttons this input pressed come up, and through the session before,
++   * where it pressed them (its device's own keyboard and mouse, or the shared ones). Sunshine counts a key as held once,
++   * for the client that pressed it first: a key another client pressed is not among them and stays down, and one that
++   * both hold comes up here as it does when the first of them lets go. Its key repeat kept the epoch it was over with
++   * (patch 0047) and does nothing; a release of the left button that still waits out its delay is done here.
 +   *
 +   * @param input The input that is taken over.
 +   * @param previous The gamepad feedback queue of the session before.
 +   */
 +  void let_go_at_handover(const std::shared_ptr<input_t> &input, const platf::feedback_queue_t &previous) {
-+    const auto button_bits = [](const auto &buttons) {
-+      std::bitset<std::tuple_size_v<std::decay_t<decltype(buttons)>>> bits;
-+      for (std::size_t button = 0; button < buttons.size(); ++button) {
-+        bits[button] = buttons[button];
-+      }
-+      return bits;
-+    };
-+    std::vector<std::bitset<256>> other_keys;
-+    std::vector<decltype(button_bits(input->shared_buttons))> other_buttons;
-+    {
-+      // The other inputs' keys and buttons are written on this thread only: reading them here needs no more than the map.
-+      auto &state = retained_input_state();
-+      std::lock_guard lock {state.mutex};
-+      for (const auto &[id, other] : state.inputs) {
-+        if (other != input) {
-+          other_keys.push_back(other->shared_keys);
-+          other_buttons.push_back(button_bits(other->shared_buttons));
-+        }
-+      }
-+    }
-+    const auto keys = prospero::let_go_at_handover(input->shared_keys, other_keys);
-+    const auto buttons = prospero::let_go_at_handover(button_bits(input->shared_buttons), other_buttons);
++    const auto keys = input->shared_keys;
++    std::size_t buttons = 0;
 +
 +    platf::set_input_owner(&previous);
 +    for (auto &[key, state] : key_press) {
@@ -120,18 +203,19 @@ many keys and buttons it let go of.
 +        state.pressed = false;
 +      }
 +    }
-+    for (std::size_t button = 1; button < buttons.size(); ++button) {
-+      if (!buttons[button]) {
++    for (std::size_t button = 1; button < input->shared_buttons.size(); ++button) {
++      if (!input->shared_buttons[button]) {
 +        continue;
 +      }
++      ++buttons;
 +      if (button < mouse_press.size()) {
 +        mouse_press[button] = false;
 +      }
 +      platf::button_mouse(platf_input, static_cast<int>(button), true);
 +    }
 +    if (input->mouse_left_button_timeout > DISABLE_LEFT_BUTTON_DELAY) {
-+      // Its left button came up but its release waits out the 10 ms of the delay (absolute mouse): that task would find
-+      // its session over and do nothing, so the button goes up here.
++      // Its left button came up but its release waits out the 10 ms of the delay (absolute mouse): it goes up here,
++      // with the rest and before the new session's first packet, not from that task some milliseconds into it.
 +      task_pool.cancel(input->mouse_left_button_timeout);
 +      input->mouse_left_button_timeout = nullptr;
 +      if (!mouse_press[BUTTON_LEFT]) {
@@ -142,14 +226,40 @@ many keys and buttons it let go of.
 +
 +    input->shared_keys.reset();
 +    input->shared_buttons = {};
++    forget_modifiers(*input);
 +    clear_keyboard_pad(*input);
 +    input->keyboard_pad_failed = false;  // the new session tries for a pad again, as after a stream that ended
 +    reset_gamepads(input);
 +    BOOST_LOG(info) << "Input taken over by a later session of its client: what the session before held is let go ("sv
-+                    << keys.count() << " keys, "sv << buttons.count() << " mouse buttons, the gamepads and the keyboard pad)"sv;
++                    << keys.count() << " keys, "sv << buttons << " mouse buttons, the gamepads and the keyboard pad)"sv;
 +  }
 +#endif
 +
    /**
     * @brief Reset the object to its initial empty state.
     */
+@@ -2910,12 +3022,20 @@ namespace input {
+     }
+ 
+     // ProsperoSunshine: the input is this session's from here on, a new one as much as one it takes over. Packets and
+-    // timers of the session before it stop counting now, not when the rebind's turn comes on the input thread.
+-    input->packets.bind(mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback));
++    // timers of the session before it stop counting now, not when the rebind's turn comes on the input thread. And in
++    // the same step the handover is owed: the input thread does it before it passes on a packet of this session, from
++    // the task below or from the worker, whichever comes first (take_over).
++    {
++      std::lock_guard lock {input->handover_mutex};
++      input->packets.bind(mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback));
++      if (resumed) {
++        input->handover = std::move(mail);
++      }
++    }
+ 
+     if (resumed) {
+-      dispatch_input_task([input, mail = std::move(mail)]() {
+-        rebind_input(input, mail);
++      dispatch_input_task([input]() {
++        take_over(input);
+       });
+     }
+ 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The queue under test is the one Sunshine's input uses on the PS5 (patch 0047). The worker below is its
-// passthrough_queued_messages: up to 32 packets a turn, then it hands itself on through the task queue, which here is a
-// list the test runs step by step, so that a task can be put in front of or behind another at will.
+// passthrough_queued_messages: up to 32 packets a turn, a handover that is owed before each of them (patch 0050), then it
+// hands itself on through the task queue, which here is a list the test runs step by step, so that a task can be put in
+// front of or behind another at will.
 #include "input/input_transport.hpp"
 #include <cassert>
 #include <deque>
@@ -24,6 +25,9 @@ struct Input {
     std::vector<std::string> passed;          // what reached the platform
     int gamepads = 0;                         // made by packets, as a controller's first packet does
     bool destroyed = false;
+    std::function<void(const std::string &)> during;  // what happens elsewhere while a packet is passed on
+    bool handover_owed = false;                        // left by the next session's alloc, with its bind
+    std::vector<std::string> log;                      // packets passed on and handovers done, in order
 
     void push(const std::string &packet, int from) {
         if (packets.push(packet, from) == Queue::Push::schedule) tasks.push_back([this] { work(); });
@@ -31,12 +35,27 @@ struct Input {
     // passthrough_queued_messages
     void work() {
         for (int processed = 0; processed < 32; ++processed) {
+            take_over();
             const auto packet = packets.pop(no_batch);
             if (!packet) return;
             passed.push_back(*packet);
+            log.push_back(*packet);
             ++gamepads;
+            if (during) during(*packet);
         }
         if (packets.hand_on()) tasks.push_back([this] { work(); });
+    }
+    // input::alloc for a session that takes the input over: the bind, the handover owed with it, and the task for it
+    void resume(int session) {
+        packets.bind(session);
+        handover_owed = true;
+        tasks.push_back([this] { take_over(); });
+    }
+    // take_over: the handover, once, by whoever comes first
+    void take_over() {
+        if (!handover_owed) return;
+        handover_owed = false;
+        log.push_back("handover");
     }
     // destroy_gamepads, as a task
     void destroy() {
@@ -167,6 +186,48 @@ int main() {
         input.run_all();
         assert(input.passed.empty());
         assert(input.packets.push("new", new_session) == Queue::Push::schedule);
+    }
+
+    // The handover comes before the new session's first packet. The next session binds while a packet of the old one is
+    // being passed on (one packet can take long: a keyboard being added), and its first packet arrives before that turn
+    // is over, with the handover's task still behind the turn. Passed on first, the packet was let go of by the handover
+    // right after it had pressed. What the old session still had queued is dropped.
+    {
+        Input input;
+        input.packets.bind(old_session);
+        input.push("old 1", old_session);
+        input.push("old 2", old_session);
+        input.during = [&](const std::string &packet) {
+            if (packet != "old 1") return;
+            input.resume(new_session);
+            input.push("new 1", new_session);
+        };
+        input.run_all();
+        assert((input.log == std::vector<std::string>{"old 1", "handover", "new 1"}));
+    }
+
+    // The same for a turn that was queued before the bind and only runs after it, held up by another client's work on the
+    // one input thread, when the new session's first packet is already there: it is ahead of the handover's task too.
+    {
+        Input input;
+        input.packets.bind(old_session);
+        input.push("old 1", old_session);  // queues the turn
+        input.resume(new_session);         // the handover's task is behind it
+        input.push("new 1", new_session);
+        input.run_all();
+        assert((input.log == std::vector<std::string>{"handover", "new 1"}));
+    }
+
+    // Two sessions in a row before the input thread got to either handover: one handover, then the last one's packets.
+    {
+        Input input;
+        input.packets.bind(old_session);
+        input.resume(new_session);
+        input.resume(3);
+        input.push("stale", new_session);
+        input.push("third 1", 3);
+        input.run_all();
+        assert((input.log == std::vector<std::string>{"handover", "third 1"}));
     }
 
     // Timers: one started for the old session does nothing after the new one took over, nor after the destruction; one

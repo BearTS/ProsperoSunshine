@@ -80,12 +80,12 @@ nur ein erfolgreicher Build.
     only play“.
     - **Wer hält welches Profil (nicht veröffentlicht; auf 10.20 gemessen ist, was in `STATUS.md` unter „Pads gehen mit
       ihrem Gerät“ steht, alles Übrige hier nicht):** Die Pads eines Geräts gehen jetzt mit
-      seiner letzten Sitzung, auch wenn ein anderes Gerät weiter streamt (Sunshine-Patches 0045 bis 0051: Ende von
+      seiner letzten Sitzung, auch wenn ein anderes Gerät weiter streamt (Sunshine-Patches 0045 bis 0052: Ende von
       Sitzungen außerhalb der Slot-Sperre, Eingaben nur von der Sitzung, der die Eingabe gehört, und was die alte Sitzung
       hielt, wird bei der Übernahme losgelassen, ein Start auf dem Weg zur Sitzung hält die App und lässt nur seinen
       eigenen Halt los, `/cancel` entscheidet einmal, und ein Quit, das nur der Start eines anderen Geräts aufhielt, wirkt,
       wenn dieser Start ohne Stream endet; `src/control/session_end.hpp`, `session_run.hpp`,
-      `src/input/input_transport.hpp`, `input_handover.hpp`, `pad_release.hpp`); die Webseite hat den Reiter „Players“ und
+      `src/input/input_transport.hpp`, `pad_release.hpp`); die Webseite hat den Reiter „Players“ und
       „Release controller“ (`SEATS`, `LINKS`, `RELEASEPADS`). Anlass war ein Vorfall auf der Konsole eines Mitwirkenden (PR 66): Ein Gerät mit freier
       Profilwahl streamte unbeaufsichtigt weiter, ein zweites verband sich und trennte sich wieder, danach nahm das Spiel
       den DualSense an der Konsole nicht an. Logs davon gibt es nicht. **Vermutungen, keine Befunde:**
@@ -104,6 +104,16 @@ nur ein erfolgreicher Build.
         einem Spieler am Fernseher das Profil nimmt oder ihn abmeldet, ist offen.
       - *Das Spiel nach dem neuen Pad.* Ein Gerät, das später zurückkommt, bekommt ein neues Pad im selben Profil. Ob ein
         Spiel dabei pausiert oder die Konsole wieder fragt (freie Profilwahl), ist nicht gemessen.
+      - *Aus dem Review des Stands (gelesen, nicht gemessen, alle drei schon vor den Patches so):* (a) Läuft ein Start
+        nach seinen 10 s ab, während sein RTSP-Handshake noch läuft (ein Client auf einer schlechten Leitung), beginnt die
+        Sitzung trotzdem, die App ist dann aber schon als beendet markiert. Abhilfe wäre, den Start erst bei ANNOUNCE
+        abzurechnen oder eine Verbindung, die ihn hält, mitzuzählen. (b) Ein zweiter Start, während einer wartet, wird
+        still verworfen, obwohl `/launch` oder `/resume` schon mit 200 geantwortet hat; die RTSP-Verbindung des zweiten
+        Geräts bekommt dann den Start des ersten (mit verschlüsseltem RTSP scheitert ihr Handshake). Zwei Geräte, die in
+        derselben Sekunde starten, können das treffen. Abhilfe: die Anfrage mit 503 ablehnen, solange ein Start wartet.
+        (c) Sunshine zählt eine gehaltene Taste einmal, für das Gerät, das sie zuerst drückte, auch über die eigenen
+        Tastaturen der Geräte hinweg: Halten zwei Geräte dieselbe Taste, kommt sie hoch, sobald das erste loslässt oder
+        seine Eingabe übergeben wird.
     - **Drei Messungen dazu, auf der Konsole** (von 1 und 2 ist gemessen, was ohne DualSense, ohne Spiel vorne und mit
       einem Gerät mit eigenen Profilen geht; der Rest steht aus):
       1. *Zurückgebliebenes Pad oder laufender Stream.* A mit freier Wahl streamt, B kommt dazu (einmal im selben Profil,
@@ -179,9 +189,14 @@ nur ein erfolgreicher Build.
     `0x81950008` auf, und die Sitzung endet mit `PS5 capture failed to start: -1`. Etwa 1 s später ist `0x140` da. p36 bekam für
     denselben Start `0x144` nach 6 Wiederholungen; ob „120-Hz-Ausgabe: Automatisch“ der Demo jetzt einen anderen Modus gibt,
     ist ungeprüft. Die Wiederholungen bleiben mit Absicht unter den 2 s, die der Client auf den Stream wartet
-    (`capture.c`, `OpenVideo`). Offen: ob die erste Öffnung nach einem `/launch` länger warten darf, etwa weil der Client
-    die Zeit erst ab einem späteren Schritt misst, oder ob die Aufnahme bis zum neuen Modus mit einem Platzhalterbild
-    beginnen kann.
+    (`capture.c`, `OpenVideo`). Die 2 s waren die Frist des Hosts selbst (`ping_timeout`), nicht die des Clients: Moonlight
+    wartet 10 s auf das erste Videopaket (`FIRST_FRAME_TIMEOUT_SEC` in moonlight-common-c). **Umgesetzt, auf der Konsole
+    noch nicht gemessen:** Die erste Öffnung eines neuen Streams wartet bis zu 5 s auf den Modus der Ausgabe, innerhalb
+    von 8 s für die ganze Öffnung; eine Wiederöffnung, der Selbsttest und die Firmware-Probe behalten ihre Sekunde
+    (`first_open_until` in `capture.c`, `tests/capture_open_test.c`). Aus dem Review, gelesen: Beendet der Client den
+    Stream in dieser Wartezeit, wartet das Ende der Sitzung sie ab (bis zu 5 s statt 1 s), und eine Wiederöffnung des
+    anderen Aufnahmeplatzes wartet so lange hinter ihr; beides trifft nur, während ein gestartetes Spiel die Ausgabe
+    übernimmt.
 
 ## Bis 1.0
 
