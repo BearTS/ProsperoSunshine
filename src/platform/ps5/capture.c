@@ -104,6 +104,16 @@ static atomic_uint open_output[PS_CAPTURE_SLOTS];
 // When the slot's reopens began (PS_CAPTURE_NOW_MS), and whether they logged a refusal inside the grace yet.
 static _Atomic uint64_t reopen_since[PS_CAPTURE_SLOTS];
 static atomic_int grace_logged[PS_CAPTURE_SLOTS];
+// A new stream's open, with its fallbacks, may wait for an output without a mode until this moment (PS_CAPTURE_NOW_MS);
+// 0 for a reopen and an open by itself. Moonlight gives the first video packet 10 s (FIRST_FRAME_TIMEOUT_SEC in
+// moonlight-common-c), counted from its video stream's start, and the host opens only after that stream's first ping.
+// A stream whose /launch starts a game opens while the game takes the output: on 13.00 the demo it started left the
+// output without a mode for about 3 s, the open gave up after 2 s, and the stream ended at its start, 4 times of 4.
+#define FIRST_OPEN_BUDGET_MS 8000u
+#define FIRST_OPEN_MODE_WAIT_MS 5000u
+#define MODE_WAIT_STEP_MS 20u
+#define MODE_WAIT_MS 1000u
+static _Atomic uint64_t first_open_until[PS_CAPTURE_SLOTS];
 // Milliseconds on the monotonic clock. tests/capture_open_test.c brings its own clock, to step through the grace.
 #ifndef PS_CAPTURE_NOW_MS
 static uint64_t monotonic_ms(void)
@@ -740,7 +750,7 @@ static int open_slot(int slot, ps_capture **out)
     int32_t active[32] = {0};
     step = "resource list";
     // Right after our own close the arbitrator can list the resource for a moment longer: a reopen failed on that.
-    // Stay well below the 2 s a client waits for the stream.
+    // Kept short: the waits for RUNNING and for the output's mode come after it.
     for (int attempt = 0;; attempt++) {
         if (!attempt) ps_diag_trace("capture%s ResourceArbitrator list\n", slot ? "2" : "");
         const int list_rc = list(active);
@@ -839,10 +849,21 @@ static int open_slot(int slot, ps_capture **out)
     if (rc) goto fail;
     step = "video out mode";
     int output = 0;
-    // While a title comes up the output has no mode (0) for about a second, and the service refuses a config whose mode isn't
-    // the current one. Stay below the 2 s a client waits for the stream. mode_waits: what is left of that second, in steps
-    // of 20 ms, for an output that loses its mode only after it was read (below).
-    int mode_waits = 50;
+    // While a title comes up the output has no mode (0), and the service refuses a config whose mode isn't the current
+    // one. A reopen waits a second for it: its loop in video_ps5.cpp tries again. A new stream has no second try, so its
+    // open waits up to FIRST_OPEN_MODE_WAIT_MS, as far as what the wait for RUNNING and earlier attempts left of
+    // FIRST_OPEN_BUDGET_MS allows, and never less than a reopen. The self-check and the firmware probe keep the second.
+    // mode_waits: what is left of that wait, in steps of 20 ms, for an output that loses its mode only after it was read
+    // (below).
+    int mode_budget = MODE_WAIT_MS / MODE_WAIT_STEP_MS;
+    const uint64_t until = atomic_load(&first_open_until[slot]);
+    if (until && !atomic_load(&open_only) && !atomic_load(&open_attempts)) {
+        const uint64_t now = PS_CAPTURE_NOW_MS();
+        const uint64_t left = until > now ? until - now : 0;
+        const uint64_t wait = left < FIRST_OPEN_MODE_WAIT_MS ? left : FIRST_OPEN_MODE_WAIT_MS;
+        if (wait > MODE_WAIT_MS) mode_budget = (int)(wait / MODE_WAIT_STEP_MS);
+    }
+    int mode_waits = mode_budget;
     for (; mode_waits > 0; mode_waits--) {
         const int mode_rc = mode(&output);
         if (mode_rc) {
@@ -850,10 +871,11 @@ static int open_slot(int slot, ps_capture **out)
             goto fail;
         }
         if (output) {
-            if (mode_waits < 50) SLOG(slot, "video out mode appeared after %d ms\n", (50 - mode_waits) * 20);
+            if (mode_waits < mode_budget)
+                SLOG(slot, "video out mode appeared after %d ms\n", (mode_budget - mode_waits) * (int)MODE_WAIT_STEP_MS);
             break;
         }
-        usleep(20000);
+        usleep(MODE_WAIT_STEP_MS * 1000);
     }
     SLOG(slot, "video out mode %#x\n", output);
     if (output & 3) { error = PS_CAPTURE_VR; goto fail; }
@@ -884,12 +906,12 @@ static int open_slot(int slot, ps_capture **out)
     }
     step = "OpenVideo";
     // The service refuses while it doesn't list our resource as active. Seen on firmware 10.40, which may just need a
-    // moment; stay below the 2 s a client waits for the stream (Initial Ping Timeout). A larger mode gets the same code
-    // when the console's output is too small for it, and needs the time left for the open at 1080p, as does a smaller one.
-    // It also answers this when the output's mode changed since it was read, as while a title comes up, so that is read anew.
-    // A reopen of a running stream has neither the client's 2 s nor a 1080p to fall back to, but it keeps these repeats:
-    // its loop in video_ps5.cpp tries again, and a refusal in the first REOPEN_GRACE_MS after the loss keeps the mode for
-    // that (open_or_fall_back).
+    // moment; the repeats stay short, because a larger mode gets the same code when the console's output is too small for
+    // it and still needs time for the open at 1080p, as does a smaller one, all inside the 10 s the client gives the first
+    // video packet. It also answers this when the output's mode changed since it was read, as while a title comes up, so
+    // that is read anew. A reopen of a running stream has no 1080p to fall back to, but it keeps these repeats: its loop
+    // in video_ps5.cpp tries again, and a refusal in the first REOPEN_GRACE_MS after the loss keeps the mode for that
+    // (open_or_fall_back).
     const int repeats = atomic_load(&open_attempts) ? atomic_load(&open_attempts) - 1
                         : atomic_load(&video_resolution[slot]) != 4 ? 5 : 25;
     int changed = 0;
@@ -912,17 +934,18 @@ static int open_slot(int slot, ps_capture **out)
         // is there. That wait gets the time the wait above didn't use, and doesn't count as repeats. Seen on 13.00 with a
         // game started behind the console's welcome screen: the welcome screen's mode was read, then the output had none
         // for about 1.2 s, the 25 repeats (1 s) were over 0.15 s before the game's mode appeared, and the stream ended at
-        // its start, two times of three.
+        // its start, two times of three. A stream whose /launch started the game found the output without a mode for
+        // about 3 s (0x138, none, then 0x140), longer than a second of waiting and the repeats together.
         if (!output && mode_waits > 0) {
             const int had = mode_waits;
             while (!output && mode_waits > 0 && !atomic_load(&revoked[slot])) {
-                usleep(20000);
+                usleep(MODE_WAIT_STEP_MS * 1000);
                 mode_waits--;
                 int current = 0;
                 if (mode(&current) == 0) output = current;
             }
             if (output) {
-                SLOG(slot, "video out mode back after %d ms: %#x\n", (had - mode_waits) * 20, output);
+                SLOG(slot, "video out mode back after %d ms: %#x\n", (had - mode_waits) * (int)MODE_WAIT_STEP_MS, output);
                 changed = 1;
                 u32(config, 0x2a0 + record_shift(), (uint32_t)output);
             }
@@ -1141,6 +1164,8 @@ static int open_or_fall_back(int slot, ps_capture **out)
 {
     atomic_store(&size_refused[slot], 0);
     atomic_store(&output_fell_back[slot], 0);
+    // One budget for all attempts of a new stream's open: a fallback after a long wait gets what is left of it.
+    atomic_store(&first_open_until[slot], atomic_load(&reopening[slot]) ? 0 : PS_CAPTURE_NOW_MS() + FIRST_OPEN_BUDGET_MS);
     // The size a fallback to 1080p left because the output refused it, 0 for none or another cause.
     uint32_t output_refused = 0;
     for (;;) {
@@ -1301,6 +1326,7 @@ int ps_capture_slot_open_or_fall_back(int slot, ps_capture **out)
     if (!valid_slot(slot)) return PS_CAPTURE_ERROR;
     pthread_mutex_lock(&attempt_lock);
     const int rc = open_or_fall_back(slot, out);
+    atomic_store(&first_open_until[slot], 0);
     pthread_mutex_unlock(&attempt_lock);
     return rc;
 }

@@ -167,6 +167,13 @@ static int needs_current_mode(const char *step, const uint8_t *record)
     return !strcmp(step, "OpenVideo") && (!fake_output || mode != (uint32_t)fake_output) ? RESOURCE_NOT_ACTIVE : 0;
 }
 
+// The same, and RUNNING is granted only 7.5 s into the open.
+static int needs_current_mode_after_a_late_grant(const char *step, const uint8_t *record)
+{
+    if (!strcmp(step, "grant")) fake_now_ms += 7500;
+    return needs_current_mode(step, record);
+}
+
 static int refuse_resource(const char *step, const uint8_t *record)
 {
     (void)record;
@@ -701,16 +708,26 @@ int main(void)
     capture_stuck_now = 0;
     ps_capture_set_reopening(0);
     // The output loses its mode only after it was read, for longer than the repeats of OpenVideo last (1.2 s here, a
-    // game started behind the welcome screen on 13.00): the open waits for the mode with the time the first wait didn't
-    // use, and gets the title's mode. Before, the 25 repeats ran out and the stream ended at its start.
+    // game started behind the welcome screen on 13.00): a new stream's open waits for the mode, and one more open takes
+    // the title's. Before, the 25 repeats ran out and the stream ended at its start.
     setup(0x13000040u, 0, 0, 0, 0, 0, 4);
     fake_mode_reads = 0;
     gone_reads = 58;
     fake_mode_changes = mode_gone_for_a_while;
     fake_decide = needs_current_mode;
     assert(open_and_close() == 0);
-    assert(logged("video out mode now 0") && !logged("video out mode back after") && logged("OpenVideo repeated"));
-    assert(fake_opens <= 12 && record_u32(0x2a0 + (size_t)ps_capture_record_shift()) == 0x144);
+    assert(logged("video out mode now 0") && logged("video out mode back after"));
+    assert(fake_opens == 2 && record_u32(0x2a0 + (size_t)ps_capture_record_shift()) == 0x144);
+    // A stream whose /launch starts a game opens while the game takes the output (13.00, the demo: 0x138, none for
+    // about 3 s, then 0x140): longer than a second of waiting and all repeats together. The new stream's open waits
+    // that out too. Before, the stream ended at its start, 4 times of 4.
+    setup(0x13000040u, 0, 0, 0, 0, 0, 4);
+    fake_mode_reads = 0;
+    gone_reads = 150;
+    fake_decide = needs_current_mode;
+    assert(open_and_close() == 0);
+    assert(logged("video out mode back after 3000 ms") && fake_opens == 2);
+    assert(record_u32(0x2a0 + (size_t)ps_capture_record_shift()) == 0x144);
     // Gone for less than what is left of the wait: the mode is back within it, and one more open takes it.
     setup(0x13000040u, 0, 0, 0, 0, 0, 4);
     fake_mode_reads = 0;
@@ -718,13 +735,34 @@ int main(void)
     fake_decide = needs_current_mode;
     assert(open_and_close() == 0);
     assert(logged("video out mode back after") && fake_opens == 2 && record_u32(0x2a0 + (size_t)ps_capture_record_shift()) == 0x144);
-    // An output that never gets a mode still ends the open after both waits, and a reopen tries again.
+    // A reopen keeps its second of waiting: its loop tries again. The mode that is back during the repeats is taken there.
     setup(0x13000040u, 0, 0, 0, 0, 0, 4);
+    ps_capture_set_reopening(1);
+    fake_mode_reads = 0;
+    gone_reads = 58;
+    fake_decide = needs_current_mode;
+    assert(open_and_close() == 0);
+    assert(logged("video out mode now 0") && !logged("video out mode back after") && logged("OpenVideo repeated"));
+    assert(fake_opens <= 12 && record_u32(0x2a0 + (size_t)ps_capture_record_shift()) == 0x144);
+    // A reopen at an output that never gets a mode ends after its second and the repeats.
+    setup(0x13000040u, 0, 0, 0, 0, 0, 4);
+    ps_capture_set_reopening(1);
     fake_mode_reads = 0;
     gone_reads = 1000000;
     fake_decide = needs_current_mode;
     assert(open_and_close() != 0);
     assert(fake_opens == 26 && !logged("video out mode back after"));
+    ps_capture_set_reopening(0);
+    // A new stream whose wait for RUNNING used the budget up waits no longer than a reopen: the client gives the first
+    // video packet 10 s. Here the grant comes 7.5 s into the open.
+    setup(0x13000040u, 0, 0, 0, 0, 0, 4);
+    fake_mode_reads = 0;
+    gone_reads = 1000000;
+    fake_decide = needs_current_mode_after_a_late_grant;
+    const uint64_t before_late_grant = fake_now_ms;
+    assert(open_and_close() != 0);
+    assert(fake_opens == 26 && !logged("video out mode back after"));
+    fake_now_ms = before_late_grant;
     fake_mode_changes = NULL;
     fake_output = 0x13c;
     // 13.00 has them verified too, with the same fallback.
