@@ -26,6 +26,7 @@ struct PadFacts {
     long long idle_s = -1;  // seconds since its client last pressed or moved something; -1 when it never did
     bool streaming = true;  // its device has a running stream; false for a controller kept after its stream ended
     bool input_waits = false;  // no game is in front and its profile doesn't reach the console's menus (menu_access.hpp)
+    bool menu_buttons = false;  // the host allows this controller to send PS and Create
 };
 
 // One profile of the console.
@@ -76,7 +77,7 @@ inline std::string word(const std::string &text) {
 }  // namespace seat_detail
 
 // "pad nr=<n> uuid=<uuid|-> state=<on|announced|watching|released> role=<host|guest> seat=<id|-> bus=<id|none|->
-//  as=<id|-> idle=<seconds|-> streaming=<0|1> waits=<0|1> problem=<kept|unseated|moved|->": SEATS, after "OK ".
+//  as=<id|-> idle=<seconds|-> streaming=<0|1> waits=<0|1> menu_buttons=<0|1> problem=<kept|unseated|moved|->": SEATS, after "OK ".
 // Profile ids are hex as in USERS; bus is "-" while the console's bus didn't say and "none" when it gives the controller
 // to nobody.
 inline std::string pad_line(const PadFacts &pad) {
@@ -86,7 +87,9 @@ inline std::string pad_line(const PadFacts &pad) {
            states[static_cast<int>(pad.state)] + " role=" + (pad.host ? "host" : "guest") + " seat=" + seat_detail::user(pad.seat) +
            " bus=" + (!pad.bus_known ? std::string("-") : pad.bus_owner ? format_user_id(pad.bus_owner) : std::string("none")) +
            " as=" + seat_detail::user(plays_as(pad)) + " idle=" + seat_detail::seconds(pad.idle_s) + " streaming=" +
-           (pad.streaming ? "1" : "0") + " waits=" + (pad.input_waits ? "1" : "0") + " problem=" + (problem.empty() ? "-" : problem);
+           (pad.streaming ? "1" : "0") + " waits=" + (pad.input_waits ? "1" : "0") +
+           " menu_buttons=" + (pad.state == PadFacts::State::on && pad.menu_buttons ? "1" : "0") +
+           " problem=" + (problem.empty() ? "-" : problem);
 }
 
 // "profile id=<id> signed_in=<1|0|-> front=<0|1> host=<signed|kept|-> sign_out_in=<seconds|->": SEATS, after "OK ".

@@ -790,7 +790,7 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
     {
         std::lock_guard live(live_input_mutex);
         if (live_input) {
-            const input_raw_t &input = *live_input;
+            input_raw_t &input = *live_input;
             std::lock_guard lock(live_input->mutex);
             const auto now = std::chrono::steady_clock::now();
             for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
@@ -809,6 +809,10 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
                 pad.seat = input.seat[nr];
                 if (input.last_used[nr].time_since_epoch().count() != 0) pad.idle_s = seconds(now - input.last_used[nr]);
                 pad.input_waits = input.pads[nr] && input.held_back[nr];
+                if (pad.state == State::on) {
+                    const auto role = pad.host ? prospero::PadRole::host : prospero::PadRole::guest;
+                    pad.menu_buttons = prospero::has_menu_buttons(role, input.ps_all_players, pad_menu_access(input, nr));
+                }
                 if (input.pads[nr] && input.seat[nr]) seated.push_back(input.seat[nr]);
                 slots.push_back(std::move(slot));
             }

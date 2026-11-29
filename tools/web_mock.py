@@ -140,7 +140,8 @@ def stream(uuid):
 def pad(nr, uuid, state, role, seat, plays_as, idle, streaming="1", problem="-"):
     bus = (plays_as if plays_as != "-" else "none") if state == "on" else "-"
     return {"nr": str(nr), "uuid": uuid, "state": state, "role": role, "seat": seat, "bus": bus, "as": plays_as,
-            "idle": idle, "streaming": streaming, "waits": "0", "problem": problem}
+            "idle": idle, "streaming": streaming, "waits": "0",
+            "menu_buttons": "1" if state == "on" and role == "host" else "0", "problem": problem}
 
 
 def live_pad(nr, uuid, role, seat, plays_as, idle, free):

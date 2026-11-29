@@ -23,8 +23,8 @@
 //                                  yet; internet is a guess from the packet size the client asked for (link_trace.hpp)
 //   SEATS                       -> who plays as what: "OK pad nr=<n> uuid=<uuid|-> state=<on|announced|watching|released>
 //                                  role=<host|guest> seat=<id|-> bus=<id|none|-> as=<id|-> idle=<seconds|-> streaming=<0|1>
-//                                  waits=<0|1> problem=<kept|unseated|moved|->" per controller the host has on the console
-//                                  or keeps a slot for, then "OK profile id=<id> signed_in=<1|0|-> front=<0|1>
+//                                  waits=<0|1> menu_buttons=<0|1> problem=<kept|unseated|moved|->" per controller the host
+//                                  has on the console or keeps a slot for, then "OK profile id=<id> signed_in=<1|0|-> front=<0|1>
 //                                  host=<signed|kept|-> sign_out_in=<seconds|->" per console profile, then "END"
 //                                  (seat_list.hpp)
 //   RELEASEPADS <uuid>          -> takes that device's controllers off the console while its stream goes on; each is added

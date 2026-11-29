@@ -845,6 +845,7 @@ function holderLine(data, p) {
     s ? pingBadge(s.rtt_ms) : null,
     el('span', { class: `nums ${long ? 'warn-text' : 'muted'}`, text: idle == null ? 'no input yet' : `idle ${duration(idle)}${long ? ' (long)' : ''}` }),
     p.role === 'host' ? el('span', { class: 'badge', text: 'host controller', title: 'The first device to bring a controller: it has PS and Create unless the console menus are set per profile' }) : null,
+    p.menu_buttons === '1' && !stale ? el('span', { class: 'badge', text: 'PS menu', title: 'This stream controller can use PS and Create' }) : null,
     ...notes);
 }
 

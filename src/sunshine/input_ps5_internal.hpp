@@ -224,6 +224,7 @@ void check_seat_switches(input_raw_t &input);
 // input_pads_ps5.cpp
 void request_motion(const input_raw_t &input, int nr);
 std::optional<prospero::MenuProfiles> menu_profiles();
+prospero::MenuAccess pad_menu_access(input_raw_t &input, int nr);  // caller holds input.mutex
 void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_state);
 void forget_pad_state(input_raw_t &input, int nr);
 void close_kbm_without_pad(input_raw_t &input, const std::string &owner);

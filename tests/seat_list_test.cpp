@@ -10,12 +10,14 @@ int main() {
     host.nr = 0;
     host.uuid = "UUID-A";
     host.host = true;
+    host.menu_buttons = true;
     host.bus_known = true;
     host.bus_owner = 0x1b1d9381;
     host.idle_s = 7;
     assert(plays_as(host) == 0x1b1d9381);
     assert(pad_problem(host).empty());
-    assert(pad_line(host) == "pad nr=0 uuid=UUID-A state=on role=host seat=- bus=1b1d9381 as=1b1d9381 idle=7 streaming=1 waits=0 problem=-");
+    assert(pad_line(host) ==
+           "pad nr=0 uuid=UUID-A state=on role=host seat=- bus=1b1d9381 as=1b1d9381 idle=7 streaming=1 waits=0 menu_buttons=1 problem=-");
 
     // Seated by the host, and the bus agrees.
     PadFacts seated;
@@ -27,7 +29,7 @@ int main() {
     assert(plays_as(seated) == 0x1b1d9382);
     assert(pad_problem(seated).empty());
     assert(pad_line(seated) ==
-           "pad nr=1 uuid=UUID-B state=on role=guest seat=1b1d9382 bus=1b1d9382 as=1b1d9382 idle=- streaming=1 waits=1 problem=-");
+           "pad nr=1 uuid=UUID-B state=on role=guest seat=1b1d9382 bus=1b1d9382 as=1b1d9382 idle=- streaming=1 waits=1 menu_buttons=0 problem=-");
 
     // While the bus doesn't say, the host's seat is the best there is.
     seated.bus_known = false;
@@ -70,7 +72,9 @@ int main() {
     PadFacts released;
     released.nr = 15;
     released.state = PadFacts::State::released;
-    assert(pad_line(released) == "pad nr=15 uuid=- state=released role=guest seat=- bus=- as=- idle=- streaming=1 waits=0 problem=-");
+    released.menu_buttons = true;
+    assert(pad_line(released) ==
+           "pad nr=15 uuid=- state=released role=guest seat=- bus=- as=- idle=- streaming=1 waits=0 menu_buttons=0 problem=-");
     released.state = PadFacts::State::announced;
     assert(pad_line(released).find(" state=announced ") != std::string::npos);
     released.state = PadFacts::State::watching;
@@ -101,6 +105,7 @@ int main() {
     assert(seats.pads.size() == 2 && seats.profiles.size() == 1);
     assert(seats.pads[0].at("nr") == "0" && seats.pads[0].at("uuid") == "UUID-A" && seats.pads[0].at("as") == "1b1d9381");
     assert(seats.pads[0].at("problem") == "kept" && seats.pads[0].at("role") == "host");
+    assert(seats.pads[0].at("menu_buttons") == "1" && seats.pads[1].at("menu_buttons") == "0");
     assert(seats.pads[1].at("seat") == "1b1d9382" && seats.pads[1].at("bus") == "1b1d9381" && seats.pads[1].at("waits") == "1");
     assert(seats.profiles[0].at("id") == "1b1d9381" && seats.profiles[0].at("host") == "signed" && seats.profiles[0].at("sign_out_in") == "31");
     // A line of neither kind is left out.

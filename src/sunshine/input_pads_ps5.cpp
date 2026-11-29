@@ -38,8 +38,6 @@ void request_motion(const input_raw_t &input, int nr) {
     }
 }
 
-static prospero::MenuAccess pad_menu_access(input_raw_t &input, int nr);
-
 // Moonlight for iPhone and iPad has no PS button: neither its on-screen controller nor the bar above its on-screen keyboard
 // has one, nor F1, but the bar has Windows and Esc (keyboard_map.hpp, ps_chord). Once a controller of such a device joins
 // that may press PS, the console says how, once per device while streams go on, whatever buttons the controller reports:
@@ -193,7 +191,7 @@ bool screen_offered_to(const std::string &cert) {
 // What decides a pad's PS and Create (control/menu_access.hpp): the profiles the owner gave the console's menus and the
 // profile the host seated it in. Looked up at most once a second, so a change on the web page counts within a second.
 // Caller holds input.mutex.
-static prospero::MenuAccess pad_menu_access(input_raw_t &input, int nr) {
+prospero::MenuAccess pad_menu_access(input_raw_t &input, int nr) {
     const auto now = std::chrono::steady_clock::now();
     if (input.menu_checked[nr].time_since_epoch().count() != 0 && now - input.menu_checked[nr] < 1s) return input.menu_access[nr];
     input.menu_checked[nr] = now;
