@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// What goes with a stream session that ends, decided apart from Sunshine's code so that the tests can run it (Sunshine
+// patches 0045 and 0046 ask here; tests/session_end_test.cpp).
+//
+// Sunshine keeps a client's input, with its gamepads, by the client's certificate, so that a session that resumes gets
+// its gamepads back. Three things end at different times: a session (its slot in the RTSP server), a client's input, and
+// the session app with every kept input once nobody is left. A slot is there from ANNOUNCE on, before its session has
+// its input and before it runs, so "which slots are left" also counts a session that is being set up:
+// - A client's input goes when none of its slots is left. While one is, it stays: the new session may have taken the
+//   kept input over already (same certificate), and removing it would take its gamepads off the console.
+// - The session app and every kept input go when no slot is left at all.
+// - A session that ends resets its input (releases what was held) only while the input is still its own: a session of
+//   the same client that came after it took the input over, and its buttons must not be let go.
+// - A launch a client was granted before it was removed (UNPAIR) may not start a session any more; one granted after it
+//   was paired again may.
+// Portable.
+#pragma once
+#include <chrono>
+#include <cstddef>
+#include <iterator>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace prospero {
+
+// Whether the client with this certificate has no session left. `slots`: the certificate of every session still in a
+// slot, running or being set up. A session without a certificate keeps nothing by certificate, so it never says yes.
+inline bool client_gone(std::string_view cert, const std::vector<std::string> &slots) {
+    if (cert.empty()) return false;
+    for (const std::string &other : slots)
+        if (other == cert) return false;
+    return true;
+}
+
+// Whether nobody is left: the session app ends and every kept input goes. `reserved`: a launch is being answered, or was
+// granted and waits for its client (LaunchReservations); the app it is for must not be marked stopped under it.
+inline bool last_session_gone(std::size_t slots, bool reserved = false) { return slots == 0 && !reserved; }
+
+// The launches that are on their way to a session. Between a /launch or /resume and the slot its session gets at ANNOUNCE
+// there is no session to see, and the last stream ending in that time marked the app stopped under the one about to
+// start: the client then streamed an app the host no longer knew as running. Two stretches are covered:
+// - while the request is answered (enter, leave): from before it looks whether an app runs until it has raised its
+//   launch or given up, so that the look and the raise are one step for whoever ends the last session meanwhile;
+// - while the raised launch waits for its client (granted, settled): until its session has its control connection (it
+//   has a slot long before), or it times out, or its client quits or is removed.
+// A reservation that is let go is followed by a look at what is left (the RTSP server's end_sessions with nothing to
+// end): if that was all there was, the app ends then. The RTSP server keeps one of these under the lock of its slots.
+class LaunchReservations {
+public:
+    void enter() { ++answering_; }
+    void leave() {
+        if (answering_ > 0) --answering_;
+    }
+    void granted(std::string cert) {
+        waiting_ = true;
+        cert_ = std::move(cert);
+    }
+    void settled() {
+        waiting_ = false;
+        cert_.clear();
+    }
+    bool held() const { return answering_ > 0 || waiting_; }
+    // Whether the launch that waits is this client's: its quit and its removal drop it.
+    bool waiting_for(std::string_view cert) const { return waiting_ && !cert.empty() && cert_ == cert; }
+
+private:
+    int answering_ = 0;
+    bool waiting_ = false;
+    std::string cert_;
+};
+
+// Whether an ending session may reset its input. `input_transport` is what the input answers to now (its feedback
+// queue), `session_transport` what the ending session gave it. A session that never set one (it never ran) resets
+// nothing.
+template <class Transport>
+bool resets_input(const Transport &input_transport, const Transport &session_transport) {
+    return static_cast<bool>(session_transport) && input_transport == session_transport;
+}
+
+// The clients removed lately, and when: a launch raised up to then is refused.
+class Revocations {
+public:
+    using clock = std::chrono::steady_clock;
+    // Long enough for any launch granted before: one waits 10 s for its client, and a handshake doesn't take minutes.
+    static constexpr std::chrono::minutes keep{10};
+    // A request that passed the pairing check just before the removal raises its launch a moment after it: that one is
+    // refused too. Pairing the device again takes a PIN, which takes longer.
+    static constexpr std::chrono::seconds settle{5};
+
+    void revoke(const std::string &cert, clock::time_point now) {
+        for (auto it = at_.begin(); it != at_.end();) it = now - it->second > keep ? at_.erase(it) : std::next(it);
+        if (!cert.empty()) at_[cert] = now;
+    }
+
+    // raised: when the launch was granted; unset counts as before any removal.
+    bool refused(const std::string &cert, clock::time_point raised) const {
+        const auto it = at_.find(cert);
+        return it != at_.end() && raised <= it->second + settle;
+    }
+
+    std::size_t size() const { return at_.size(); }
+
+private:
+    std::map<std::string, clock::time_point> at_;
+};
+
+}  // namespace prospero
