@@ -193,7 +193,16 @@ nur ein erfolgreicher Build.
     wartet 10 s auf das erste Videopaket (`FIRST_FRAME_TIMEOUT_SEC` in moonlight-common-c). **Umgesetzt, auf der Konsole
     noch nicht gemessen:** Die erste Öffnung eines neuen Streams wartet bis zu 5 s auf den Modus der Ausgabe, innerhalb
     von 8 s für die ganze Öffnung; eine Wiederöffnung, der Selbsttest und die Firmware-Probe behalten ihre Sekunde
-    (`first_open_until` in `capture.c`, `tests/capture_open_test.c`). Aus dem Review, gelesen: Beendet der Client den
+    (`first_open_until` in `capture.c`, `tests/capture_open_test.c`). **Konsolenrunde p76 (13.00, am Limit des
+    Testlaufs nach diesem Punkt abgebrochen):** Die 3 s ohne Modus kamen an diesem Abend nicht wieder, auch 0.6.10
+    startete 2 von 2 Versuchen; die Lücke war 20 bis 40 ms, das längere Warten wurde also nicht gebraucht und ist damit
+    nicht belegt. Dafür scheiterte einer von sechs Starts des neuen Stands anders: Modus da, `OpenVideo` einmal
+    abgelehnt und 40 ms später angenommen, dann `Start rc=0x81950008` (Ressource nicht aktiv), 0,55 s nach
+    `Started PPSA99310`, und der Stream endete am Start. **Dazu umgesetzt, auf der Konsole noch nicht gemessen:** Ein
+    neuer Stream versucht die ganze Öffnung nach genau dieser Ablehnung erneut, bis zu achtmal im Abstand von 250 ms und
+    nur, solange vom Budget noch 1,5 s bleiben; gezählt wird sie gegen keinen Schalter. Eine Wiederöffnung behält ihre
+    Schleife. Offen: dieselbe Ablehnung in der Wiederöffnung eines laufenden Streams zählt weiter gegen Schalter und
+    Rate (nur die bei `OpenVideo` ist dort ausgenommen). Aus dem Review, gelesen: Beendet der Client den
     Stream in dieser Wartezeit, wartet das Ende der Sitzung sie ab (bis zu 5 s statt 1 s), und eine Wiederöffnung des
     anderen Aufnahmeplatzes wartet so lange hinter ihr; beides trifft nur, während ein gestartetes Spiel die Ausgabe
     übernimmt.

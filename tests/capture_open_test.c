@@ -174,6 +174,21 @@ static int needs_current_mode_after_a_late_grant(const char *step, const uint8_t
     return needs_current_mode(step, record);
 }
 
+// A title coming up has the resource for a moment (13.00, a stream whose /launch started a game): Start answers
+// RESOURCE_NOT_ACTIVE to its first start_refusals calls, then starts.
+static int start_calls, start_refusals;
+static int start_refused_for_a_while(const char *step, const uint8_t *record)
+{
+    (void)record;
+    return !strcmp(step, "Start") && ++start_calls <= start_refusals ? RESOURCE_NOT_ACTIVE : 0;
+}
+// The same, and RUNNING is granted only 7.5 s into the open.
+static int start_refused_after_a_late_grant(const char *step, const uint8_t *record)
+{
+    if (!strcmp(step, "grant")) fake_now_ms += 7500;
+    return start_refused_for_a_while(step, record);
+}
+
 static int refuse_resource(const char *step, const uint8_t *record)
 {
     (void)record;
@@ -765,6 +780,40 @@ int main(void)
     fake_now_ms = before_late_grant;
     fake_mode_changes = NULL;
     fake_output = 0x13c;
+    // A new stream whose Start is refused because a title coming up has the resource: the same open is tried again and
+    // the stream starts, with nothing counted against a switch or a variant.
+    setup(0x13000040u, 0, 0, 0, 0, 0, 4);
+    start_calls = 0;
+    start_refusals = 2;
+    fake_decide = start_refused_for_a_while;
+    assert(open_and_close() == 0);
+    assert(fake_opens == 3 && times_logged("Start refused, resource not active: a new stream's open is tried again") == 2);
+    assert(!logged("experimental") && !logged("H.264 slice fields"));
+    // A reopen doesn't: its loop in video_ps5.cpp tries again.
+    setup(0x13000040u, 0, 0, 0, 0, 0, 4);
+    ps_capture_set_reopening(1);
+    start_calls = 0;
+    start_refusals = 1;
+    fake_decide = start_refused_for_a_while;
+    assert(open_and_close() != 0);
+    assert(fake_opens == 1 && !logged("is tried again"));
+    ps_capture_set_reopening(0);
+    // A Start that stays refused ends the tries after their number.
+    setup(0x13000040u, 0, 0, 0, 0, 0, 4);
+    start_calls = 0;
+    start_refusals = 1000000;
+    fake_decide = start_refused_for_a_while;
+    assert(open_and_close() != 0);
+    assert(times_logged("is tried again") == 8 && logged("(8 of 8)"));
+    // And none when the wait for RUNNING left too little of the budget: the client gives the first video packet 10 s.
+    setup(0x13000040u, 0, 0, 0, 0, 0, 4);
+    start_calls = 0;
+    start_refusals = 1;
+    fake_decide = start_refused_after_a_late_grant;
+    const uint64_t before_late_start = fake_now_ms;
+    assert(open_and_close() != 0);
+    assert(!logged("is tried again"));
+    fake_now_ms = before_late_start;
     // 13.00 has them verified too, with the same fallback.
     setup_small(0x13000040u, 0, 0, 3);
     assert(ps_capture_small_modes_allowed());

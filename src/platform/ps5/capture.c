@@ -112,6 +112,11 @@ static atomic_int grace_logged[PS_CAPTURE_SLOTS];
 #define FIRST_OPEN_BUDGET_MS 8000u
 #define FIRST_OPEN_MODE_WAIT_MS 5000u
 #define MODE_WAIT_STEP_MS 20u
+// A new stream's open whose Start was refused because the service didn't list our resource as active is tried again: this
+// often at most, this far apart, and only while this much of FIRST_OPEN_BUDGET_MS is left for the open that follows.
+#define FIRST_OPEN_START_RETRIES 8
+#define FIRST_OPEN_START_RETRY_MS 250u
+#define FIRST_OPEN_START_MARGIN_MS 1500u
 #define MODE_WAIT_MS 1000u
 static _Atomic uint64_t first_open_until[PS_CAPTURE_SLOTS];
 // Milliseconds on the monotonic clock. tests/capture_open_test.c brings its own clock, to step through the grace.
@@ -1000,7 +1005,8 @@ static int open_slot(int slot, ps_capture **out)
 fail:
     if (slice_fields && error != PS_CAPTURE_REVOKED && atomic_load(&reached_encoder[slot]) && !atomic_load(&open_only) &&
         !(strcmp(step, "OpenVideo") == 0 &&
-          (atomic_load(&failure_rc[slot]) == RESOURCE_NOT_ACTIVE || atomic_load(&failure_rc[slot]) == CAPTURE_STUCK))) {
+          (atomic_load(&failure_rc[slot]) == RESOURCE_NOT_ACTIVE || atomic_load(&failure_rc[slot]) == CAPTURE_STUCK)) &&
+        !(strcmp(step, "Start") == 0 && atomic_load(&failure_rc[slot]) == RESOURCE_NOT_ACTIVE)) {
         // The firmware may not know the fields: ps_capture_slot_open tries once more without them. Not after the probe's
         // open only, which stops on purpose.
         atomic_store(&retry_without_slices[slot], 1);
@@ -1168,6 +1174,7 @@ static int open_or_fall_back(int slot, ps_capture **out)
     atomic_store(&first_open_until[slot], atomic_load(&reopening[slot]) ? 0 : PS_CAPTURE_NOW_MS() + FIRST_OPEN_BUDGET_MS);
     // The size a fallback to 1080p left because the output refused it, 0 for none or another cause.
     uint32_t output_refused = 0;
+    int start_retries = 0;
     for (;;) {
         const uint32_t codec = atomic_load(&video_codec[slot]), ten_bit = atomic_load(&video_ten_bit[slot]);
         const uint32_t resolution = atomic_load(&video_resolution[slot]), timing = atomic_load(&video_timing[slot]);
@@ -1197,6 +1204,25 @@ static int open_or_fall_back(int slot, ps_capture **out)
             // No other mode, variant or rate gets past it, and it says nothing about the switches (issue 56).
             SLOG(slot, "stuck: OpenVideo returned -1, only a console restart frees the capture (issue 56)\n");
             return rc;
+        }
+        // A new stream whose Start the service refused because it didn't list our resource as active: a title coming up
+        // had it for a moment. Seen on 13.00 with a stream whose /launch started a game: OpenVideo was refused once and
+        // taken 40 ms later at an unchanged mode, Start was refused 8 ms after that, and the stream ended at its start,
+        // one launch of six. It says nothing about a switch, a variant or the rate, so it counts against none, and a new
+        // stream has no loop that tries again, as a reopen has (video_ps5.cpp): the same open is tried again here, a few
+        // times and inside the budget the client's wait for the first video packet leaves.
+        {
+            const char *const at = atomic_load(&failure_step[slot]);
+            const uint64_t until = atomic_load(&first_open_until[slot]), now = PS_CAPTURE_NOW_MS();
+            if (rc == PS_CAPTURE_ERROR && !atomic_load(&reopening[slot]) && at && strcmp(at, "Start") == 0 &&
+                atomic_load(&failure_rc[slot]) == RESOURCE_NOT_ACTIVE && start_retries < FIRST_OPEN_START_RETRIES &&
+                now + FIRST_OPEN_START_MARGIN_MS < until) {
+                start_retries++;
+                SLOG(slot, "Start refused, resource not active: a new stream's open is tried again (%d of %d)\n", start_retries,
+                     FIRST_OPEN_START_RETRIES);
+                usleep(FIRST_OPEN_START_RETRY_MS * 1000);
+                continue;
+            }
         }
         // A reopen of a running stream that OpenVideo refused while the output had no mode or changed it, or refused with
         // RESOURCE_NOT_ACTIVE at a settled output in the first REOPEN_GRACE_MS after the loss: a title starting or closing,
