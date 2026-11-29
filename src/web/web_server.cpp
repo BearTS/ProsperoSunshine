@@ -45,7 +45,7 @@
 
 using namespace std::literals;
 
-// The page's files, embedded by CMakeLists.txt: src/web/page and the app's icon, each with the Cache-Control it goes out with.
+// The page's files, embedded by CMakeLists.txt from src/web/page, each with the Cache-Control it goes out with.
 struct prospero_web_asset {
     const char *path, *type, *cache;
     const unsigned char *data;

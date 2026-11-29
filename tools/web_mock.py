@@ -15,9 +15,7 @@ import os
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PAGE = os.path.join(ROOT, "src", "web", "page")
-APP_ICON = os.path.join(ROOT, "app", "sce_sys", "icon0.png")
+PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "web", "page")
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8790
 STATE = sys.argv[2] if len(sys.argv) > 2 else "busy"
 NOW = int(time.time())
@@ -155,7 +153,7 @@ ANSWERS = {
     "/api/keyboard": lambda: KEYBOARD,
 }
 LOG = "\n".join(f"[2026-01-01 12:00:{i:02d}.000]: Info: a line of the mock's log, number {i}" for i in range(40))
-TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript", "css": "text/css"}
+TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript", "css": "text/css", "png": "image/png"}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -179,14 +177,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(LOG, "text/plain; charset=utf-8")
         if path.startswith("/api/"):
             return self.reply(json.dumps({"error": "not in the mock"}), code=404)
-        if path == "/icon0.png":
-            with open(APP_ICON, "rb") as f:
-                return self.reply(f.read(), "image/png", cache="private, max-age=3600")
-        name = {"/": "index.html", "/app.js": "app.js", "/style.css": "style.css"}.get(path)
+        name = {"/": "index.html", "/app.js": "app.js", "/style.css": "style.css", "/icon.png": "icon.png"}.get(path)
         if not name:
             return self.reply("", "text/plain", 404)
+        kind = name.rsplit(".", 1)[1]
         with open(os.path.join(PAGE, name), "rb") as f:
-            self.reply(f.read(), TYPES[name.rsplit(".", 1)[1]])
+            # The Cache-Control column of WEB_PAGE_FILES in CMakeLists.txt.
+            self.reply(f.read(), TYPES[kind], cache="private, max-age=3600" if kind == "png" else "no-store")
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
