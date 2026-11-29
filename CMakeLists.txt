@@ -140,8 +140,14 @@ if(EXISTS "${PROSPERO_DEPS}/include/boost" AND EXISTS "${PROSPERO_DEPS}/lib/liba
     string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," COVER_BYTES "${COVER_HEX}")
     file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/cover_png.cpp" CONTENT
         "// Generated from assets/ps5_screen.png by CMakeLists.txt\n#include <cstddef>\nextern const unsigned char prospero_cover_png[] = {@COVER_BYTES@};\nextern const std::size_t prospero_cover_png_size = sizeof prospero_cover_png;\n")
-    # The web page's files (src/web/page), embedded the same way; web_server.cpp serves them by path.
-    set(WEB_PAGE_FILES index.html text/html app.js text/javascript style.css text/css)
+    # The web page's files (src/web/page), embedded the same way; web_server.cpp serves them by path, each with the
+    # Cache-Control in its third column. The page's own files change with the host, so a browser keeps none of them; the
+    # icon (the app's icon0.png at 96 px) rarely does, and a browser may keep it for an hour, as it does a profile's picture.
+    set(WEB_PAGE_FILES
+        index.html text/html no-store
+        app.js text/javascript no-store
+        style.css text/css no-store
+        icon.png image/png "private, max-age=3600")
     set(WEB_ARRAYS "")
     set(WEB_TABLE "")
     set(WEB_INDEX 0)
@@ -150,21 +156,26 @@ if(EXISTS "${PROSPERO_DEPS}/include/boost" AND EXISTS "${PROSPERO_DEPS}/lib/liba
         list(GET WEB_PAGE_FILES ${WEB_INDEX} WEB_NAME)
         math(EXPR WEB_TYPE_INDEX "${WEB_INDEX} + 1")
         list(GET WEB_PAGE_FILES ${WEB_TYPE_INDEX} WEB_TYPE)
+        math(EXPR WEB_CACHE_INDEX "${WEB_INDEX} + 2")
+        list(GET WEB_PAGE_FILES ${WEB_CACHE_INDEX} WEB_CACHE)
         set(WEB_FILE "${CMAKE_SOURCE_DIR}/src/web/page/${WEB_NAME}")
+        if(WEB_TYPE MATCHES "^text/")
+            string(APPEND WEB_TYPE "; charset=utf-8")
+        endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${WEB_FILE}")
         file(READ "${WEB_FILE}" WEB_HEX HEX)
         string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," WEB_BYTES "${WEB_HEX}")
         string(APPEND WEB_ARRAYS "static const unsigned char web_${WEB_INDEX}[] = {${WEB_BYTES}};
 ")
-        string(APPEND WEB_TABLE "    {\"/${WEB_NAME}\", \"${WEB_TYPE}; charset=utf-8\", web_${WEB_INDEX}, sizeof web_${WEB_INDEX}},
+        string(APPEND WEB_TABLE "    {\"/${WEB_NAME}\", \"${WEB_TYPE}\", \"${WEB_CACHE}\", web_${WEB_INDEX}, sizeof web_${WEB_INDEX}},
 ")
-        math(EXPR WEB_INDEX "${WEB_INDEX} + 2")
+        math(EXPR WEB_INDEX "${WEB_INDEX} + 3")
     endwhile()
     file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/web_page.cpp" CONTENT
         "// Generated from src/web/page by CMakeLists.txt
 #include <cstddef>
 struct prospero_web_asset {
-    const char *path, *type;
+    const char *path, *type, *cache;
     const unsigned char *data;
     std::size_t size;
 };
