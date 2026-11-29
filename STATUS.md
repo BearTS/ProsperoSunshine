@@ -112,7 +112,7 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
 
 ### Pads gehen mit ihrem Gerät, Übernahme der Eingabe, gemerktes Quit und der Start eines Spiels (2026-11-29 und 30, 13.00, lokale Builds, nicht veröffentlicht)
 
-Vier Runden auf der Konsole mit 13.00, drei gekoppelte Testclients ohne Fenster (`stream_test`), Home-Bildschirm vorne
+Fünf Runden auf der Konsole mit 13.00, drei gekoppelte Testclients ohne Fenster (`stream_test`), Home-Bildschirm vorne
 oder die Mario-64-Demo. Builds aus dem Speicher über `host_restart.elf`, danach jeweils wieder das installierte 0.6.10:
 der Kopf von PR 66 vor seinen Korrekturen (`2b7af079`, normal und Debug), sein Kopf danach (`d61d756a`, Debug) und der
 Stand mit den Patches 0050 bis 0052 und der Korrektur für den Start eines Spiels (`68d699a8`, dann `608605e3`, normal und
@@ -143,19 +143,23 @@ Debug).
   Stream, der nur endet. Mit `d61d756a` blieb die Demo nach dem abgelaufenen Start offen. Danach antworteten Host und
   Webseite, ein neuer Stream startete.
 - **Ein Stream, dessen `/launch` die Demo startet** (H.264 1080p60, Demo vorher geschlossen): Die 3 s ohne Modus aus der
-  Runde zu 0.6.10 kamen nicht wieder; der Modus war jedes Mal nach höchstens 40 ms da, und 0.6.10 startete 2 von 2. Dafür
-  lehnte der Dienst `Start` ab (`0x81950008`, etwa eine halbe Sekunde nach `Started PPSA99310`): mit `68d699a8` bei 1 von
-  6 Starts (5 mit H.264, 1 mit HEVC 4K60) und mit `d61d756a` bei 2 von 2, der Stream endete jeweils am Start mit 0 Bildern. Mit `608605e3` bei 4 von 12
-  Starts (8 in einer Reihe, 3 in den Läufen zum Quit, 1 von einem Gerät mit eigenem Profil; 11 mit der normalen Variante, 1 mit
-  Debug); jeder davon öffnete
-  nach einem neuen Versuch (0,34 und 0,37 s später, wo gemessen) und lieferte Bild, 12 von 12 ohne fehlendes Bild, in
-  der Reihe das erste Bild 0,7 bis 1,05 s nach dem Start des Spiels. Ein Start mit HEVC 4K60 fiel wie vorgesehen auf
-  1080p zurück (die Demo stellt 120 Hz ein). Das längere Warten auf den Modus hat damit nur seine Unit-Tests.
+  Runde zu 0.6.10 kamen nicht wieder; der Modus war jedes Mal nach höchstens 40 ms da. Dafür lehnte der Dienst `Start` ab
+  (`0x81950008`, etwa eine halbe Sekunde nach `Started PPSA99310`), und ohne neuen Versuch endete der Stream am Start mit
+  0 Bildern: mit `d61d756a` bei 2 von 2 Starts, mit `68d699a8` bei 1 von 6 (5 mit H.264, 1 mit HEVC 4K60). **Die
+  Ablehnung ist älter als PR 66:** In einer fünften Runde, 0.6.10 und `608605e3` abwechselnd in vier Blöcken zu je 6
+  Starts, lehnte 0.6.10 4 von 12 ab (in den Runden davor 0 von 2), jeder davon ein Stream ohne Bild; `608605e3` 6 von
+  12, jeder nach einem neuen Versuch mit Bild. Über alle Runden mit `608605e3`: 24 von 24 Starts lieferten Bild ohne
+  fehlendes Bild, 10 davon nach genau einem neuen Versuch (0,34 und 0,37 s nach der Ablehnung, wo gemessen; 23 mit der
+  normalen Variante, 1 mit Debug), das erste Bild 0,7 bis 1,05 s nach dem Start des Spiels. Die Raten der beiden Stände
+  trennen diese Zahlen nicht. Abgelehnt wurden nur Öffnungen etwa 0,5 s nach dem Start des Spiels (4 von 8 mit 0.6.10, 6
+  von 11 mit `608605e3`), die fünf späteren (0,75 bis 0,9 s) nie; gelungene frühe verlor der Host meist 0,3 s später
+  („capture lost (4)“) und öffnete neu. Ein Start mit HEVC 4K60 fiel wie vorgesehen auf 1080p zurück (die Demo stellt
+  120 Hz ein). Das längere Warten auf den Modus hat damit nur seine Unit-Tests.
 - **Webseite:** `/icon.png` kommt mit `Cache-Control: private, max-age=3600` und den 13566 Bytes der Datei im Baum, auch
   ohne Anmeldung; `/icon0.png` gibt 404; Seite, Skript und Stil weiter `no-store`.
 - **Streams, Home-Bildschirm, 30 s** (`68d699a8` normal, `608605e3` Debug): H.264 1080p60 1794 und 1794 Bilder, HEVC
   1080p60 1792 und 1790, je 0 fehlend; Selbsttest der Debug-Variante `capture=opens`, `problems=0`.
-- **Stopps:** 10, 3, 5 und 8 in den vier Runden, über alle Stände und 0.6.10, jeder mit `exit_value=0`, ohne
+- **Stopps:** 10, 3, 5, 8 und 4 in den fünf Runden, über alle Stände und 0.6.10, jeder mit `exit_value=0`, ohne
   `App Crash`, ohne Coredump, ohne `haptic_blocked`.
 - **Der Besitzer** streamte zwischen zwei Runden neunmal mit `68d699a8` (HEVC 4K60 und 1080p60, 6 bis 394 s):
   je `missing_frames=0` im Stream-Verlauf.

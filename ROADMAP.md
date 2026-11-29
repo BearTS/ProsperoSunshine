@@ -201,10 +201,12 @@ nur ein erfolgreicher Build.
     abgelehnt und 40 ms später angenommen, dann `Start rc=0x81950008` (Ressource nicht aktiv), 0,55 s nach
     `Started PPSA99310`, und der Stream endete am Start. **Dazu umgesetzt und gemessen** (`STATUS.md`, „… und der Start
     eines Spiels“): Ein neuer Stream versucht die ganze Öffnung nach genau dieser Ablehnung erneut, bis zu achtmal im
-    Abstand von 250 ms und nur, solange vom Budget noch 1,5 s bleiben; gezählt wird sie gegen keinen Schalter. 12 von 12
-    Starts lieferten Bild, 4 davon nach je einem neuen Versuch. Eine Wiederöffnung behält ihre Schleife. Offen: woher die Ablehnung kommt. Auf
-    Ständen mit PR 66 kam sie bei 7 von 20 Starts, auf 0.6.10 bei 0 von 2; zwei Starts trennen „schon da“ nicht von „kam
-    mit dem Ablauf des Starts aus PR 66“, dazu einige Starts mehr auf 0.6.10. Offen auch: dieselbe Ablehnung in der Wiederöffnung eines laufenden Streams zählt weiter gegen Schalter und
+    Abstand von 250 ms und nur, solange vom Budget noch 1,5 s bleiben; gezählt wird sie gegen keinen Schalter. 24 von 24
+    Starts lieferten Bild, 10 davon nach je einem neuen Versuch. Eine Wiederöffnung behält ihre Schleife. Die Ablehnung ist älter als PR 66: 0.6.10
+    lehnte im Wechsel mit dem neuen Stand 4 von 12 Starts ab, jeder ein Stream ohne Bild. Vermutung aus derselben Runde:
+    Sie trifft Öffnungen etwa 0,5 s nach dem Start des Spiels (die Hälfte abgelehnt), spätere ab 0,75 s nie; ein kurzes
+    Warten nach einem eben gestarteten Titel könnte den ersten Versuch sparen, gemessen ist das nicht. Offen: dieselbe
+    Ablehnung in der Wiederöffnung eines laufenden Streams zählt weiter gegen Schalter und
     Rate (nur die bei `OpenVideo` ist dort ausgenommen). Aus dem Review, gelesen: Beendet der Client den
     Stream in dieser Wartezeit, wartet das Ende der Sitzung sie ab (bis zu 5 s statt 1 s), und eine Wiederöffnung des
     anderen Aufnahmeplatzes wartet so lange hinter ihr; beides trifft nur, während ein gestartetes Spiel die Ausgabe

@@ -40,11 +40,11 @@ to remove a controller, removing a device with a launch on its way.
 - **A stream that started a game could end at its start.** While a game comes up, the console's video output changes
   its mode and the capture service may refuse the host for a moment. A new stream had one try: with 0.6.9 and 0.6.10 a
   stream whose launch started a game failed four times of four in one session (the output had no mode for about 3 s),
-  and in a later session, where the output's mode was back within 40 ms, one of six still failed because the service
-  refused the capture's start half a second after the game's. A new stream now waits up to 5 s for the output's mode,
-  and its open is tried again when the start is refused that way, inside the 10 s Moonlight gives the first picture.
-  Measured on 13.00: twelve launches of twelve streamed, four of them after one such retry. The long gap without a
-  mode did not come back in those sessions, so the longer wait for it has only its unit tests behind it.
+  and in a later session, where the mode was back within 40 ms, 0.6.10 lost four such streams of twelve because the
+  service refused the capture's start half a second after the game's. A new stream now waits up to 5 s for the output's
+  mode, and its open is tried again when the start is refused that way, inside the 10 s Moonlight gives the first
+  picture. Measured on 13.00: 24 launches of 24 streamed, ten of them after one such retry. The long gap without a mode
+  did not come back in those sessions, so the longer wait for it has only its unit tests behind it.
 - **A device that had left kept its controller on the console while another device streamed.** While one device
   streamed, a second device that connected and then only disconnected (Moonlight closed, the network gone) left its
   virtual controller on the console until the first device's stream ended as well: Sunshine keeps a client's controllers
