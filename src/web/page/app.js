@@ -849,19 +849,12 @@ function holderLine(data, p) {
     ...notes);
 }
 
-// A controller that keeps a profile without being on the console: released, not used yet, or waiting for it.
-function waitingLine(data, p) {
-  const words = { released: 'released: it comes back as this profile at its next button press',
-    announced: 'not used yet: it joins as this profile at its first button press',
-    watching: 'waits for this profile to be free' }[p.state] || p.state;
-  return el('div', { class: 'holder quiet' }, icon('stream'), el('strong', { text: nameOf(data, p.uuid) }), el('span', { text: words }));
-}
-
+// A profile's card lists the controllers that are on the console in it. One that isn't (released, announced, watching)
+// has no profile in SEATS, as the host keeps no seat for a slot off the console: its stream's card says what it waits for.
 function profileCard(data, prof) {
   const pads = padsOf(data);
   const holders = pads.filter((p) => p.state === 'on' && p.as === prof.id);
-  const waiting = pads.filter((p) => p.state !== 'on' && p.seat === prof.id);
-  const lines = [...holders.map((p) => holderLine(data, p)), ...waiting.map((p) => waitingLine(data, p))];
+  const lines = holders.map((p) => holderLine(data, p));
   if (!holders.length) {
     if (prof.host === 'signed' || prof.host === 'kept') {
       lines.push(el('div', { class: 'holder quiet' }, icon('console'), el('strong', { text: 'No stream controller' }),
@@ -885,8 +878,7 @@ function profilesCard(data) {
   const pads = padsOf(data);
   const all = data.seats.profiles || [];
   const held = (prof) => pads.some((p) => p.state === 'on' && p.as === prof.id);
-  const kept = (prof) => pads.some((p) => p.state !== 'on' && p.seat === prof.id);
-  const rank = (prof) => (held(prof) ? 0 : prof.signed_in !== '0' || prof.host !== '-' || kept(prof) ? 1 : 2);
+  const rank = (prof) => (held(prof) ? 0 : prof.signed_in !== '0' || prof.host !== '-' ? 1 : 2);
   const sorted = all.map((prof, i) => ({ prof, i }))
     .sort((a, b) => rank(a.prof) - rank(b.prof) || (b.prof.front === '1') - (a.prof.front === '1') || a.i - b.i)
     .map((x) => x.prof);
