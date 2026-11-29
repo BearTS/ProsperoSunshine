@@ -160,6 +160,16 @@ It is off until you set a login, and nothing listens on its port before that.
   20 from all addresses together, every address waits the same way until the next good sign-in. Failed sign-ins are
   logged with the address, never the password. The password is kept only as a salted PBKDF2-SHA256 hash in
   `/data/prosperosunshine/web_login`.
+- **Players** shows who plays as which console profile right now. Each profile says whether it is signed in and in front,
+  and which stream's controller plays as it, with how long that controller has gone without input. Each stream says
+  whether it comes over the internet or from home, its mode, whether it plays or only watches and why, and its round trip
+  with a small graph of the last five minutes, where the requests for a new picture are marked. Spectators are listed
+  together with their resolution. Whether a stream comes over the internet is a guess from what the device asked for.
+  Where it was measured, an app took input from only one of two controllers of the same profile: while a stream's
+  controller plays as your profile, also on a stream you forgot on another device, a game may ignore your own controller
+  at the console. **Release controller** takes that controller off the console while the stream goes on, and it comes
+  back at its next new button press; **End stream** ends the stream. The host can't see the controllers at the console itself: a profile
+  without a stream's controller shows as signed in at the console, whether or not a controller is on there.
 - **Recent streams** on the page's first tab lists the last 20 streams that ended: the device, when it ended and how long
   it ran, the codec and mode, the bitrate asked for and the video sent on average (error correction included), the round
   trip, whether the device came over the internet, and how often it asked for a new picture, which it does when it lost

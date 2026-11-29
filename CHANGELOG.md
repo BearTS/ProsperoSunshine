@@ -1,5 +1,80 @@
 # Changelog
 
+## Unreleased
+
+Tried on a PS5 Pro with 10.20 and two test clients on "PS5 Screen" (`STATUS.md`): a device leaving while another
+streams, **Release controller**, a reconnect right after leaving, Quit beside another stream, what the Players tab is
+fed, and a controller at the console next to a stream's in the same profile, with a game in front. Not tried yet: the
+console's question for a device that can choose its profile freely, a console that refuses to remove a controller,
+removing a device with a launch on its way, 13.00.
+
+### Added
+
+- **Players on the web page:** a new tab shows who plays as which console profile right now. For each profile: whether
+  it is signed in and in front, and which stream's controller plays as it, how long that controller has been idle, or
+  that only the console has it. For each stream: whether it seems to come over the internet or from home, its mode,
+  whether it plays or only watches and why, its round trip now and a small graph of the last five minutes with the
+  requests for a new picture. Spectators are listed with their resolution. A controller that may use PS and Create says
+  so (**PS menu**), and the top of the tab names what is on the PS5's screen: the game, or the home screen and the
+  system's menus. **Release controller** takes a device's
+  controller off the console while its stream goes on (it comes back at the next new button press), for a stream nobody
+  plays on whose controller keeps a profile. The host can't see controllers at the console, so a profile without a
+  stream's controller shows as signed in at the console, no more. On the control socket: `SEATS`, `LINKS` and
+  `RELEASEPADS <uuid>`.
+
+### Fixed
+
+- **A device that had left kept its controller on the console while another device streamed.** While one device
+  streamed, a second device that connected and then only disconnected (Moonlight closed, the network gone) left its
+  virtual controller on the console until the first device's stream ended as well: Sunshine keeps a client's controllers
+  for a reconnect, and the host only removed them with the last stream. That controller kept its console profile, so
+  the profile was never signed out and counted as taken for other devices. And while a stream's controller plays as a
+  profile, a game may take nothing from a controller at the console that joins the same profile: measured with one
+  game, which answered that controller again as soon as the stream's controller was gone. Whether that is what happened
+  in the session this started from isn't known (the stream that kept running may have held the profile just as well). A
+  device's
+  controllers now leave the console when its last session ends, whoever else streams (Sunshine patch 0045). A device
+  that comes back later gets its controller added anew; whether a game pauses for that isn't measured. A stream that is still running keeps its controller as before; the Players tab shows it, with
+  how long it has been idle.
+- **A device's controller could take a profile away from another stream's controller.** A profile the host had signed
+  in counted as free once no controller the host itself had seated played as it, also while the controller of a device
+  that can choose freely played as it because the console had given it that profile. The next controller of a device
+  limited to that profile then took it over. Such a profile now counts as taken.
+- A controller the host seated in a profile and the console then gave to nobody (the profile taken over by another
+  controller, or signed out on the console) kept counting as playing without a word: its input reached no one. The log
+  now says so, and the Players tab shows it. The host doesn't take the profile back.
+- A device's own keyboard and mouse stayed on the console when its last controller left while it still had a second
+  controller it never used.
+- A profile the host couldn't sign out was logged as signed out and forgotten. It is now tried again.
+- **Reconnecting at the wrong moment could take a new stream's controllers away.** Three races between a session that
+  ends and one that starts, all in how Sunshine keeps a client's input for a reconnect (Sunshine patches 0045 and 0046):
+  - The last running session ended while a new one was being set up: the host marked the app stopped and removed every
+    kept controller, the new session's with them. What ends with a session now goes by the sessions the host still has
+    a place for, and one being set up has its place.
+  - Quit from one device while another streams, **End stream** and removing a device removed that device's sessions
+    first and its controllers a moment later: a session of the same device starting in between lost its controllers.
+  - A device that reconnected while its old session was still ending had the buttons and keys it was holding let go
+    when the old session finished. An ending session now leaves its input alone once a later session of the same device
+    has taken it over.
+  Ending sessions also no longer waits for them while holding the lock a starting session needs.
+- **More of the same, around a reconnect and around Quit** (Sunshine patches 0047 to 0049):
+  - What a device's old session had queued or timed still acted on its new one: a press passed on late, a held Select
+    turning into PS, a key repeating. And after a device's controllers were removed, packets still waiting could put
+    one back for a moment. An input now takes only the packets and timers of the session it belongs to.
+  - A game resumed or started in the moment the last stream ended was streamed while the host had already marked it
+    stopped: nothing to resume later, nothing shown as running. A launch on its way to a stream now keeps it.
+  - Quit from one device while another device's stream was just being admitted could close that stream, or the game
+    under it. Quit now decides once, on what is there after the quitting device's own streams are gone.
+  - A stream that was ended in the instant it came up could be miscounted, after which the host no longer noticed the
+    last stream ending.
+- **A device you removed could still start one more stream.** A launch it had been granted just before, waiting for its
+  Moonlight or in the middle of connecting, went through. Removing a device now refuses those.
+- **Release controller says what happened.** If the console doesn't remove a controller, it stays as it was and the page
+  says so instead of showing it as released; asking again tries again. With a button, trigger or stick still held, the
+  controller comes back only after letting go and pressing anew: a held Select doesn't bring it back when Sunshine
+  turns it into PS. If adding it back fails for a moment, the next press tries again, also after the page showed the
+  controller as watching in between.
+
 ## 0.6.10 (2026-11-28)
 
 ### Added
