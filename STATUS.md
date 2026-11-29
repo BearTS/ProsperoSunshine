@@ -14,9 +14,10 @@ Spielton und Controller. Eine 30-Minuten-Sitzung und zehn Wiederverbindungen lie
 Roadmap“). Jedes Release seit 0.3.2 lief auf der Konsole mit 13.00 je 30 s in H.264 und HEVC 1080p60 und dekodierte
 fehlerfrei („Release 0.6.8, CI-Dateien auf der Konsole“ und die Einträge davor).
 
-**Firmware:** 13.00 und 10.20 (PS5 Pro) sind geprüft. Von 9.60, 10.40, 11.40, 13.40 und 13.60 gibt es Berichte von
-Nutzern und Mitwirkenden, gemessen ist dort hier nichts („Firmware-Sonde auf 9.60“, „Berichte nach 0.3.1“, „Belegter
-Steuerport“; Archiv, „Berichte von Testern zu 0.1.7“).
+**Firmware:** 13.00 und 10.20 (PS5 Pro) sind geprüft. Von 8.60, 9.60, 10.40, 11.20, 11.40, 12.20, 12.40, 12.70, 13.40 und
+13.60 gibt es Berichte von Nutzern und Mitwirkenden, gemessen ist dort hier nichts („Firmware-Sonde auf 9.60“, „Berichte
+nach 0.3.1“, „Belegter Steuerport“; Archiv, „Berichte von Testern zu 0.1.7“). Was je Firmware und je Client belegt ist und
+womit, steht in `docs/firmware-matrix.md`.
 
 **Clients:** Moonlight für Windows, Linux, iOS, Android und Android TV, Nintendo Switch, PS Vita und Moonlight Web haben
 gestreamt, teils im LAN, teils über das Internet. Viele dieser Läufe sind Berichte des Besitzers oder eines Mitwirkenden

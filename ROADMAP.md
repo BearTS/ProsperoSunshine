@@ -195,8 +195,9 @@ Anleitung aus dem Store neu installiert hat.
 
 Stand der vier Punkte am 29. November 2026:
 
-- **Liste geprüfter Firmwares und Clients:** in Arbeit. Sie trennt, was hier gemessen ist, was ein Mitwirkender gemessen hat
-  und was Nutzer melden (`docs/firmware-matrix.md`, Kurzfassung in der README).
+- **Liste geprüfter Firmwares und Clients:** steht (README „What is verified“, mit den Nachweisen in
+  `docs/firmware-matrix.md`). Sie trennt, was hier gemessen ist, was ein Mitwirkender gemessen hat und was Nutzer melden.
+  Ohne Bericht sind 14.00 und neuer, Steam Deck, Shield, Apple TV und macOS.
 - **Mehrstündige Sitzung:** erfüllt nach dem Bericht des Besitzers (Punkt 8).
 - **Ruhemodus:** ausgeschlossen (Punkt 7).
 - **Neuinstallation ohne Vorwissen:** erfüllt nach dem Bericht des Besitzers: Mehrere Nutzer haben den Host ohne Hilfe aus

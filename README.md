@@ -8,7 +8,7 @@ the PS5 screen, game audio and controller input over your LAN.
 > **Status: 0.6.10 ([changelog](CHANGELOG.md)).** Pairing, H.264, HEVC and HDR from 360p up to 4K at 30 or 60 fps, game audio, controller, keyboard and mouse input work end to end
 > with Moonlight on PC, in the browser (Moonlight Web) and on iPhone. Sessions of 30 minutes and ten reconnects
 > were tested without errors on firmware 13.00. Firmware 10.20 was tested by a contributor at 1080p. Users report streams on
-> 9.60, 10.40, 11.40, 12.70, 13.40 and 13.60, not measured here. A second device can join a running stream as another player, in its own codec, dynamic range or resolution up to 1080p. Not every client or game has
+> 8.60, 9.60, 10.40, 11.20, 11.40, 12.20, 12.40, 12.70, 13.40 and 13.60, not measured here ([what is verified](#what-is-verified)). A second device can join a running stream as another player, in its own codec, dynamic range or resolution up to 1080p. Not every client or game has
 > been tried.
 
 ## How it works
@@ -32,7 +32,8 @@ reverse-engineering notes: `docs/` (German).
 
 - PS5 firmware: **13.00 and 10.20 are tested** (10.20 from 360p to 1080p, where the encoder takes no bitrate; its picture quality
   follows the bitrate set in Moonlight instead, and it sends well below it). Other versions are
-  untested; the host refuses them only if its system-library lookups fail (`docs/firmware-porting.md`, German). Firmware
+  untested here; [What is verified](#what-is-verified) lists what users report from them. The host refuses a version
+  only if its system-library lookups fail (`docs/firmware-porting.md`, German). Firmware
   9.60 has its own capture record, measured by a contributor. A title's sandbox has no `/data` there, so the app reaches its
   files through the running host (start the host before saving settings); not tried on such a console yet.
 - A homebrew environment with an **ELF loader** (for example one listening on port 9021). The app also needs
@@ -42,6 +43,46 @@ reverse-engineering notes: `docs/` (German).
   separate, experimental PS4 port with its own releases and issues. It patches the PS4's kernel and isn't tested or
   supported here, so please report PS4 problems there.
 - A wired or good wireless LAN, and a Moonlight client in the same network.
+
+## What is verified
+
+Three kinds of evidence, kept apart: **measured here** (on the project's console, with the numbers in `STATUS.md`),
+**measured by a contributor** (their console, with logs or numbers) and **user report** (someone says it works or fails;
+"with diagnostics" means the app's report came along). Only the first two count as verified, and a report doesn't become
+more by being a good one. Per function and with the sources: [`docs/firmware-matrix.md`](docs/firmware-matrix.md) (German).
+
+| Firmware | Evidence | What is known |
+| --- | --- | --- |
+| 13.00 | measured here | Every release: H.264, HEVC and HDR from 360p to 4K, sound, controller, keyboard and mouse, several players |
+| 10.20 (PS5 Pro) | measured by a contributor | H.264, HEVC, HDR, 360p to 1080p, controller, profiles; 1440p and 4K with the experimental switch. H.264 needs software decoding on Windows (below). Open: the console's capture can get stuck until it restarts (issue 56) |
+| 9.60 | measured by a contributor | Capture record measured with the firmware probe; H.264 and HEVC streamed from the contributor's fork, the release as it is isn't reported |
+| 10.40 | contributor's probe, user reports with diagnostics | All modes open in the probe; HEVC streams; H.264 as on 10.20 |
+| 8.60 | user report with diagnostics | H.264 at 1080p streams (software decoding on Windows); HEVC failed at its first frame |
+| 11.20 | user reports with logs | H.264 at 1080p and 720p, also over Tailscale. One user's host didn't start, without a log (issue 51) |
+| 11.40 | user reports with diagnostics | H.264 and HEVC at 1080p60, 1440p at a 4K TV |
+| 12.20 | user report | An HEVC stream at 1080p60 (issue 64) |
+| 12.40 | user reports with diagnostics | HEVC and HDR up to 4K60 |
+| 12.70 | user report with diagnostics | HEVC at 1080p |
+| 13.40 | user report with a log | H.264 at 1080p |
+| 13.60 | user reports with diagnostics | H.264, HEVC and HDR up to 4K at a 4K TV; sound is stereo |
+| 4.00, 8.40 | user reports with logs | Don't stream: the capture refuses to open (8.40 was last tried with 0.2.4) |
+| 14.00 and newer | none | No report |
+
+| Client | Evidence | What is known |
+| --- | --- | --- |
+| Moonlight for PC (Windows) | measured here and by a contributor | H.264, HEVC, HDR, keyboard and mouse, rumble with an Xbox controller. H.264 from firmware below 11 only with software decoding |
+| Moonlight for Linux 6.2.0 | measured here (software decoding, virtual controller) and by a contributor | H.264, HEVC, two devices at once, rumble, the console menus |
+| Moonlight for iOS (iPhone) | measured here and by a contributor | Up to 4K60, on-screen and Bluetooth controller |
+| Moonlight for Android | measured here (Fire TV: 4K60 HEVC HDR) and by a contributor (phones) | H.264, HEVC, HDR. On one Google TV box HEVC stuttered, a known problem of that client's decoder (issue 61) |
+| Moonlight Web (browser) | measured here | H.264 at 1080p; HEVC and input not tried |
+| Artemis (Android) | measured by a contributor, user report | HEVC with sound and a DualSense, adaptive triggers |
+| Moonlight on a Nintendo Switch, on a PS Vita | measured by a contributor | 720p HEVC on the Switch, 540p H.264 on the Vita |
+| Steam Deck, Shield, Apple TV, macOS | none | No report |
+
+Not supported: rest mode (see [Known limits](#known-limits)) and the PS4. Experimental, and so outside of what is promised
+here: [IPv6](#over-ipv6-experimental), the error correction's own value for the internet and going on after a lost frame
+without a keyframe ([Playing over the internet](#playing-over-the-internet)), and whatever sits under **Experimental** in
+the app on a firmware where it isn't verified.
 
 ## Install
 
@@ -697,8 +738,9 @@ In every build:
 ## Testing other firmware
 
 HEVC, HDR, 1440p and 4K, and the modes below 1080p stay locked on firmware where nobody could check them. If you have such a
-console, you can turn them on yourself and help find out. Nothing here has been seen working on an untested firmware yet, so
-expect it to fail.
+console, you can turn them on yourself and help find out. Users report HEVC working that way on 10.40, 11.40, 12.20, 12.40,
+12.70 and 13.60, and 1440p or 4K on 11.40, 12.40 and 13.60 ([What is verified](#what-is-verified)); elsewhere nobody has
+tried, so it may fail.
 
 1. In the app, open **Settings**. Under **Experimental**, turn on what you want to try: HEVC (8 bit), HDR (10 bit), 1440p
    and 4K, a bitrate cap of 150 instead of 50 Mbit/s, or 720p, 540p and 360p. On firmware where a function is verified, its switch
