@@ -45,9 +45,9 @@
 
 using namespace std::literals;
 
-// The page's files, embedded by CMakeLists.txt from src/web/page.
+// The page's files, embedded by CMakeLists.txt: src/web/page and the app's icon, each with the Cache-Control it goes out with.
 struct prospero_web_asset {
-    const char *path, *type;
+    const char *path, *type, *cache;
     const unsigned char *data;
     std::size_t size;
 };
@@ -582,7 +582,8 @@ void routes(Server &server, State &state, ControlServer &control, const std::sha
             const auto &asset = prospero_web_assets[i];
             if (path == asset.path)
                 return send(response, StatusCode::success_ok,
-                            std::string_view(reinterpret_cast<const char *>(asset.data), asset.size), asset.type);
+                            std::string_view(reinterpret_cast<const char *>(asset.data), asset.size), asset.type,
+                            {{"Cache-Control", asset.cache}});
         }
         send(response, StatusCode::client_error_not_found, "Not found\n", "text/plain; charset=utf-8");
     };

@@ -162,10 +162,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, body, content_type="application/json", code=200):
+    def reply(self, body, content_type="application/json", code=200, cache="no-store"):
         body = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
         self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", cache)  # as the host's send(): no-store unless the caller names another
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -180,7 +181,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(json.dumps({"error": "not in the mock"}), code=404)
         if path == "/icon0.png":
             with open(APP_ICON, "rb") as f:
-                return self.reply(f.read(), "image/png")
+                return self.reply(f.read(), "image/png", cache="private, max-age=3600")
         name = {"/": "index.html", "/app.js": "app.js", "/style.css": "style.css"}.get(path)
         if not name:
             return self.reply("", "text/plain", 404)
