@@ -6,6 +6,7 @@
 // the title's app id back and kept running.
 #include "title_launch.h"
 #include "user_service.h"
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -46,25 +47,44 @@ int ps_title_running(char title_id[16])
     return app > 0 && sceLncUtilGetAppTitleId((uint32_t)app, title_id) == 0;
 }
 
-int ps_title_focused(void)
+static int title_has_focus(int app)
 {
     // Opened once and kept: the flag belongs to the system and outlives the host.
-    static int flag = -1, failed = 0;
-    if (flag < 0) {
-        if (failed) return -1;
-        if (sceKernelOpenEventFlag(&flag, "SceShellCoreUtilAppFocus") != 0 || flag < 0) {
-            failed = 1;
-            flag = -1;
-            return -1;
-        }
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    static int focus_flag = -1, tried = 0;
+    pthread_mutex_lock(&mutex);
+    if (!tried) {
+        tried = 1;
+        if (sceKernelOpenEventFlag(&focus_flag, "SceShellCoreUtilAppFocus") != 0) focus_flag = -1;
     }
-    const int app = sceLncUtilGetAppIdOfRunningBigApp();
-    if (app <= 0) return 0;
+    const int flag = focus_flag;
+    pthread_mutex_unlock(&mutex);
+    if (flag < 0) return -1;
     // Any bit, as a poll: the pattern comes back whether or not one matched.
     uint64_t focused = 0;
     sceKernelPollEventFlag(flag, ~(uint64_t)0, 0x02 /* SCE_KERNEL_EVF_WAITMODE_OR */, &focused);
     if (!focused) return -1;
     return (uint32_t)focused == (uint32_t)app;
+}
+
+int ps_title_focused(void)
+{
+    const int app = sceLncUtilGetAppIdOfRunningBigApp();
+    return app > 0 ? title_has_focus(app) : 0;
+}
+
+int ps_title_on_screen(char title_id[16])
+{
+    memset(title_id, 0, 16);
+    const int app = sceLncUtilGetAppIdOfRunningBigApp();
+    if (app <= 0) return 0;
+    const int focused = title_has_focus(app);
+    // A title switching while focus is read may look like the home screen for this sample.
+    if (focused < 0 || sceLncUtilGetAppIdOfRunningBigApp() != app) return -1;
+    if (focused == 0) return 0;
+    if (sceLncUtilGetAppTitleId((uint32_t)app, title_id) != 0 || !title_id[0]) return -1;
+    title_id[15] = '\0';
+    return 1;
 }
 
 int ps_title_open(const char *title_id)

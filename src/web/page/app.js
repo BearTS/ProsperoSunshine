@@ -1037,6 +1037,9 @@ function renderPlayers(data) {
   const streams = data.streams || [];
   const c = playersCounts(data);
   const front = data.seats ? (data.seats.profiles || []).find((p) => p.front === '1') : null;
+  const screen = data.foreground;
+  const onScreen = screen?.state === 'title' ? screen.name
+    : screen?.state === 'system' ? 'PS5 home or system menu' : 'Foreground unavailable';
   const summary = !streams.length ? 'Nobody is streaming'
     : `${streams.length} stream${streams.length === 1 ? '' : 's'}${data.seats ? ` · ${countsText(c)}` : ''}`;
   const cards = [
@@ -1044,6 +1047,10 @@ function renderPlayers(data) {
       el('h2', { text: 'Players', tabindex: '-1' }),  // where the focus goes when the button pressed is gone (keepPlayersFocus)
       el('p', { class: 'players-summary nums' }, summary,
         front ? el('span', { class: 'muted', text: ` · ${userName(front.id)} in front on the console` }) : null),
+      screen ? el('p', { class: 'players-screen', 'data-key': 'console-screen' },
+        icon(screen.state === 'system' ? 'home' : 'console'),
+        el('span', { class: 'muted', text: 'On the PS5' }),
+        el('strong', { 'aria-live': 'polite', text: onScreen })) : null,
       data.seats ? null : el('p', { class: 'old-host', text: 'This host doesn\'t report who plays as what yet. A newer ProsperoSunshine '
         + 'shows here which stream\'s controller plays as which profile, and how each connection does.' })),
     alerts.length ? alertsBlock(data, alerts) : null,

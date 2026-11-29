@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "web/web_server.hpp"
 #include "apps/app_access.hpp"
+#include "apps/titles.hpp"
 #include "control/uuid_lines.hpp"
 #include "input/keyboard_pad.hpp"
 #include "net/upnp_client.hpp"
+#include "platform/ps5/title_launch.h"
 #include "web/web_auth.hpp"
 #include "web/web_cert.hpp"
 #include "web/stream_health.hpp"
@@ -165,6 +167,7 @@ struct State {
     Remembered remembered;
     Lockout lockout;
     HealthTracker stream_health;  // the readings the overview's polls leave of each running stream (stream_health.hpp)
+    std::string foreground_id, foreground_name;  // last title whose metadata was read
     unsigned generation = 0;  // of the login this run serves
 
     bool signed_in(const std::string &token) {
@@ -316,6 +319,20 @@ std::string firmware_text() {
     char text[16];
     std::snprintf(text, sizeof text, "%x.%02x", (firmware >> 24) & 0xff, (firmware >> 16) & 0xff);
     return text;
+}
+
+json foreground_json(State &state) {
+    char title[16];
+    const int result = ps_title_on_screen(title);
+    if (result == 0) return {{"state", "system"}};
+    if (result < 0 || !valid_title_id(title)) return {{"state", "unknown"}};
+    if (state.foreground_id == title) return {{"state", "title"}, {"name", state.foreground_name}};
+    if (const auto meta = read_title_meta("/user", title)) {
+        state.foreground_id = title;
+        state.foreground_name = meta->name;
+        return {{"state", "title"}, {"name", state.foreground_name}};
+    }
+    return {{"state", "title"}, {"name", title}};
 }
 
 bool experimental(std::string_view key) {
@@ -727,6 +744,7 @@ void routes(Server &server, State &state, ControlServer &control, const std::sha
         }
         send_json(response, json{{"host", host},
                                  {"status", status_lines.empty() ? json::object() : json(status(status_lines.front()))},
+                                 {"foreground", foreground_json(state)},
                                  {"pairings", records(ok_lines(control.handle("PAIRINGS", Caller::web)), pairing)},
                                  {"devices", devices},
                                  {"trusted", uuid_list("web_trusted.txt")},

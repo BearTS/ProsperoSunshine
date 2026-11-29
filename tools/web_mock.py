@@ -11,6 +11,7 @@ pair, a full history), quiet (one healthy stream, a short history), empty (a fre
 (busy as a host without seats and link sends it).
 
 The Players tab's data moves with real time: secs, idle and sign_out_in count, the ping series get a new value every 2 s.
+In busy mode the foreground cycles through two games and the PS5 home screen.
 "Release controller" takes the device's controllers off for 20 s (a device that can choose freely is then asked who uses
 it for 6 s); "End stream" takes the stream away for 60 s.
 """
@@ -239,6 +240,10 @@ def overview():
     }
     if STATE != "old":
         record["seats"] = {"pads": pads_now(), "profiles": profiles_now()}
+        screens = ({"state": "title", "name": "Gran Turismo 7"}, {"state": "system"},
+                   {"state": "title", "name": "ASTRO's PLAYROOM"})
+        screen = elapsed() // 8 % len(screens) if BUSY else int(empty)
+        record["foreground"] = screens[screen]
     return record
 
 

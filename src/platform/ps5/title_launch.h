@@ -12,6 +12,9 @@ int ps_title_running(char title_id[16]);
 // negative if the system can't tell. The control center over a game leaves it the screen. Goes by the event flag the console keeps for the
 // focused app, "SceShellCoreUtilAppFocus" (low 32 bits: its app id), which ShadowMountPlus and ps5upload read too.
 int ps_title_focused(void);
+// Reads the title and its focus against the same app ID. Returns 1 with a title ID, 0 for the system screen, or -1 if
+// the foreground couldn't be read. An overlay that leaves the title focused (the Control Center) still reads as that title.
+int ps_title_on_screen(char title_id[16]);
 // Starts a title for the user in front, or for user when it isn't 0. The new app's ID, or a negative error code from the
 // system.
 int ps_title_launch(const char *title_id, uint32_t user);
