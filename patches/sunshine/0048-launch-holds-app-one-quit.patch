@@ -1,0 +1,293 @@
+ProsperoSunshine: a launch on its way holds the session app, and /cancel decides once
+
+Between /launch or /resume and the slot its session gets at ANNOUNCE there is no session to see. If the last stream
+ended in that time, the RTSP server marked the app stopped (patch 0045 decides that by its slots), and the client then
+streamed an app the host no longer knew as running: nothing to resume, nothing listed as running. The same hole was open
+while the request was still being answered, between its look at the running app and the launch it raised.
+
+The RTSP server now keeps the launches that are on their way to a session (src/control/session_end.hpp,
+LaunchReservations), under the lock of its slots, and its look at what is left counts them: /launch and /resume hold one
+from before they look at the running app (rtsp_stream::reserve_launch), the raised launch holds it until its session's
+control connection is there (it has a slot since ANNOUNCE), and it lets go when the launch times out, its client quits or
+is removed. Letting go is followed by the same look, so an abandoned launch ends the app as before: the timer no longer
+counts sessions and ends the app afterwards, which ended it under a launch granted in between.
+
+/cancel counted the other clients' sessions, then ended either the quitting client's sessions or every session, then
+ended the app if it still ran, each step on what the one before had seen. A session RTSP admitted in between was closed
+with the rest, or had its app ended under it. rtsp_stream::quit_client does it in one: the quitting client's sessions and
+its own waiting launch go, and only if no slot and no launch of anyone else is left does the app end; nvhttp closes the
+game (close_game_on_quit) only then, as before for the last one to quit.
+
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -1654,6 +1654,11 @@
+     }
+ #endif
+ 
++#ifdef __SCE__
++    // From before the look at the running app until the launch is raised or the request is refused: the last stream
++    // ending in that time doesn't mark stopped the app this request is about to start (rtsp.h).
++    const auto reserved = rtsp_stream::reserve_launch();
++#endif
+     auto current_appid = proc::proc.running();
+     if (current_appid > 0) {
+       tree.put("root.resume", 0);
+@@ -1765,6 +1770,11 @@
+       return;
+     }
+ 
++#ifdef __SCE__
++    // From before the look at the running app until the launch is raised or the request is refused: the last stream
++    // ending in that time doesn't mark stopped the app this request found running and is about to join (rtsp.h).
++    const auto reserved = rtsp_stream::reserve_launch();
++#endif
+     auto current_appid = proc::proc.running();
+ #ifdef __SCE__
+     if (current_appid == 0) {
+@@ -1909,24 +1919,24 @@
+     tree.put("root.<xmlattr>.status_code", 200);
+ 
+ #ifdef __SCE__
+-    // A second player: while another device streams, quitting ends only this device's stream, so the app and the game
+-    // stay for the others. The last one to quit ends the app as before.
+-    if (rtsp_stream::session_count_except_cert(client->cert) > 0) {
+-      BOOST_LOG(info) << "Quit from one device while another streams: ending only its stream"sv;
+-      rtsp_stream::terminate_sessions_by_cert(client->cert);
++    // A second player: while another device streams, or is on its way to (RTSP has admitted its session, or its launch
++    // was granted), quitting ends only this device's stream, so the app and the game stay for the others. The last one
++    // to quit ends the app as before. One decision under the lock of the RTSP server's slots (rtsp.h, quit_client):
++    // counting the other devices' sessions first and ending every session and the app afterwards closed a session that
++    // was admitted in between, and the app under it.
++    if (!rtsp_stream::quit_client(client->cert)) {
++      BOOST_LOG(info) << "Quit from one device while another streams or is about to: ending only its stream"sv;
+       return;
+     }
+-#endif
+-
++    // Only here: a session's end and the host's shutdown also end the session app, and they must leave the game running.
++    // Only the device that started the game, or one trusted with every app, closes it.
++    proc::close_game_on_quit(client->cert);
++#else
+     rtsp_stream::terminate_sessions();
+ 
+     if (proc::proc.running() > 0) {
+       proc::proc.terminate();
+     }
+-#ifdef __SCE__
+-    // Only here: a session's end and the host's shutdown also call terminate(), and they must leave the game running. Only
+-    // the device that started the game, or one trusted with every app, closes it.
+-    proc::close_game_on_quit(client->cert);
+ #endif
+ 
+     // The config needs to be reverted regardless of whether "proc::proc.terminate()" was called or not.
+--- a/src/rtsp.cpp
++++ b/src/rtsp.cpp
+@@ -591,6 +591,11 @@
+ #ifdef __SCE__
+       // When it was granted: a client removed after this may not start a session with it (revoke).
+       launch_session->raised = std::chrono::steady_clock::now();
++      // And it is on its way to a session from here: the app it is for stays until it has one, or gives up.
++      {
++        auto lg = _session_slots.lock();
++        _launches.granted(launch_session->client_cert);
++      }
+ #endif
+       // Raise the new launch session to prepare for the RTSP handshake
+       launch_event.raise(std::move(launch_session));
+@@ -609,10 +614,12 @@
+           if (discarded) {
+             BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
+ #ifdef __SCE__
+-            // No client came: nothing else would end the session app on the PS5.
+-            if (session_count() == 0) {
+-              proc::proc.terminate();
+-            }
++            // No client came: the launch no longer holds the app, and nothing else would end it on the PS5. Whether
++            // anything is left is looked at under the slots' lock (end_sessions), as for a session that ends: counting
++            // the sessions here and ending the app afterwards ended it under a launch granted in between.
++            launch_settled();
++            sessions_t none;
++            end_sessions(none, {}, true);
+ #endif
+           }
+         }
+@@ -633,10 +640,77 @@
+         } else {
+           raised_timer.cancel();
+           launch_event.pop();
++#ifdef __SCE__
++          // Its session has its control connection, and a slot since ANNOUNCE: that holds the app from here.
++          launch_settled();
++#endif
+         }
+       }
+     }
+ 
++#ifdef __SCE__
++    /**
++     * @brief The launch that waited for its client no longer does (src/control/session_end.hpp, LaunchReservations).
++     */
++    void launch_settled() {
++      auto lg = _session_slots.lock();
++      _launches.settled();
++    }
++
++    /**
++     * @brief A /launch or /resume request starts being answered: until leave_launch(), the app isn't marked stopped.
++     */
++    void enter_launch() {
++      auto lg = _session_slots.lock();
++      _launches.enter();
++    }
++
++    /**
++     * @brief The request is answered. If it raised no launch and nothing else is left, the app ends now.
++     */
++    void leave_launch() {
++      {
++        auto lg = _session_slots.lock();
++        _launches.leave();
++      }
++      sessions_t none;
++      end_sessions(none, {}, true);
++    }
++
++    /**
++     * @brief Drops the launch that waits for its client if it is this client's: it quit or was removed.
++     */
++    void drop_launch_of(std::string_view cert) {
++      {
++        auto lg = _session_slots.lock();
++        if (!_launches.waiting_for(cert)) {
++          return;
++        }
++        _launches.settled();
++      }
++      raised_timer.cancel();
++      launch_event.pop(0s);
++    }
++
++    /**
++     * @brief A client quits (/cancel): its sessions end, its waiting launch goes, and whatever that leaves decides the rest.
++     *
++     * One look under the slots' lock, after the client's own sessions are out of them: another client's session, also
++     * one RTSP has only just admitted, or a launch on its way to one, keeps the app. Counting the other clients first and
++     * ending everything afterwards (and the app after that) closed a session admitted in between.
++     *
++     * @param cert The quitting client's certificate.
++     * @return Whether nothing was left: the app ended, and the game is the caller's to close where the policy says so.
++     */
++    bool quit(std::string_view cert) {
++      auto ended = take_sessions([cert](stream::session_t &slot) {
++        return stream::session::client_cert(slot) == cert;
++      });
++      drop_launch_of(cert);
++      return end_sessions(ended, cert, true);
++    }
++#endif
++
+     /**
+      * @brief Get the number of active sessions.
+      * @return Count of active sessions.
+@@ -706,10 +780,11 @@
+      * @param sessions The sessions to end; empty afterwards.
+      * @param client A client whose kept gamepads go as well if it has no slot left, also without a session here.
+      * @param sweep Look at what the slots hold even when no session ended here (everything was asked to end).
++     * @return Whether nothing was left, no slot and no launch on its way to one: the session app ended.
+      */
+-    void end_sessions(sessions_t &sessions, std::string_view client = {}, bool sweep = false) {
++    bool end_sessions(sessions_t &sessions, std::string_view client = {}, bool sweep = false) {
+       if (sessions.empty() && client.empty() && !sweep) {
+-        return;
++        return false;
+       }
+       std::vector<std::string> ended;
+       if (!client.empty()) {
+@@ -734,11 +809,16 @@
+           input::terminate_gamepads(cert);
+         }
+       }
+-      if (prospero::last_session_gone(slots.size())) {
++      // A launch on its way to a session holds the app as a slot does (LaunchReservations): between /launch or /resume
++      // and ANNOUNCE there is no slot yet, and the last stream ending then marked the app stopped under the session
++      // about to start.
++      const bool last = prospero::last_session_gone(slots.size(), _launches.held());
++      if (last) {
+         // "PS5 Screen" has nothing to pause: the console keeps running without a client (patch 0006).
+         proc::proc.terminate();
+         input::terminate_gamepads();
+       }
++      return last;
+     }
+ #endif
+ 
+@@ -891,7 +971,9 @@
+           }
+         }
+       }
+-      end_sessions(ended, cert);
++      // Its launch that still waits is refused at ANNOUNCE; dropped here, it stops holding the app at once.
++      drop_launch_of(cert);
++      end_sessions(ended, cert, true);
+     }
+ #endif
+ 
+@@ -935,6 +1017,7 @@
+     sync_util::sync_t<std::set<std::shared_ptr<stream::session_t>>> _session_slots;
+ #ifdef __SCE__
+     prospero::Revocations _revoked;  ///< The clients removed lately; read and written under the lock of _session_slots.
++    prospero::LaunchReservations _launches;  ///< The launches on their way to a session; under the same lock.
+ #endif
+ 
+     boost::asio::io_context io_context;
+@@ -991,6 +1074,19 @@
+   void revoke_client(std::string_view cert) {
+     server.revoke(cert);
+   }
++
++  bool quit_client(std::string_view cert) {
++    return server.quit(cert);
++  }
++
++  std::shared_ptr<void> reserve_launch() {
++    server.enter_launch();
++    // Any pointer will do: what counts is that its release lets the reservation go, on every way out of the request.
++    static int token;
++    return std::shared_ptr<void>(&token, [](void *) {
++      server.leave_launch();
++    });
++  }
+ #endif
+ 
+   std::vector<session_info_t> session_infos() {
+--- a/src/rtsp.h
++++ b/src/rtsp.h
+@@ -157,6 +157,28 @@
+   void revoke_client(std::string_view cert);
+ 
+   /**
++   * @brief A client quits: end its sessions and its waiting launch, and the session app if nothing else is left.
++   *
++   * ProsperoSunshine: /cancel's one decision. Another client's session, also one RTSP has only just admitted, or a launch
++   * on its way to one, keeps the app (and the game).
++   *
++   * @param cert Certificate of the quitting client.
++   * @return True when nothing was left and the app ended; the caller then closes the game where its policy says so.
++   */
++  bool quit_client(std::string_view cert);
++
++  /**
++   * @brief Hold the session app while a /launch or /resume request is answered.
++   *
++   * ProsperoSunshine: taken before the request looks whether an app runs, so that the last session ending meanwhile
++   * doesn't mark it stopped; the launch the request raises holds it from then on. Releasing the returned pointer lets go,
++   * and ends the app if the request raised nothing and nothing else is left.
++   *
++   * @return The reservation.
++   */
++  std::shared_ptr<void> reserve_launch();
++
++  /**
+    * @brief What the PS5 control socket shows of a running session.
+    */
+   struct session_info_t {
