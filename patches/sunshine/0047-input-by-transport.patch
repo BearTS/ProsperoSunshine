@@ -17,8 +17,9 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
   keyboard pad's timer keep the epoch they were started in and do nothing once it is over.
 - destroy_gamepads retires the input: nothing is queued or passed on for it any more, so no packet makes a gamepad
   again, and alloc_gamepad refuses one for a retired input.
-- At the handover the gamepads are set to neutral once (PS5): the old session's release may be among the packets
-  dropped, and its end no longer resets them.
+- At the handover everything the old session held is let go once (PS5), as at a session's end: keys, mouse buttons,
+  the keyboard pad and the gamepads. Its own release may be among the packets dropped, and its end no longer resets an
+  input that isn't its own.
 
 --- a/src/input.cpp
 +++ b/src/input.cpp
@@ -44,11 +45,12 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
  
      thread_pool_util::ThreadPool::task_id_t mouse_left_button_timeout {};  ///< Mouse left button timeout.
  
-@@ -413,12 +415,17 @@
+@@ -413,12 +415,18 @@
      }
    }
  
 +  void reset_gamepads(const std::shared_ptr<input_t> &input);
++  void reset_input_state(const std::shared_ptr<input_t> &input);
 +
    /**
     * @brief Destroy the virtual gamepads owned by retained input sessions.
@@ -62,19 +64,23 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
      if (input->keyboard_pad_timer) {
        task_pool.cancel(input->keyboard_pad_timer);
        input->keyboard_pad_timer = nullptr;
-@@ -459,6 +466,11 @@
+@@ -459,6 +467,15 @@
    void rebind_input(const std::shared_ptr<input_t> &input, const safe::mail_t &mail) {
      input->touch_port_event = mail->event<input::touch_port_t>(mail::touch_port);
      input->feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
 +#ifdef __SCE__
-+    // What the session before held on the gamepads is let go as the new one takes them: its own release may be among the
-+    // packets that are dropped now, and its end no longer resets an input that isn't its own (patch 0046).
-+    reset_gamepads(input);
++    // What the session before held is let go as the new one takes the input: its own release may be among the packets
++    // that are dropped now, and its end no longer resets an input that isn't its own (patch 0046). Everything a
++    // session's end lets go of, not only the gamepads: a key, a mouse button or a direction of the keyboard pad held
++    // across a quick reconnect stayed down until it was pressed again.
++    task_pool.cancel(key_press_repeat_id);
++    task_pool.cancel(input->mouse_left_button_timeout);
++    reset_input_state(input);
 +#endif
  
      for (int client_index = 0; client_index < input->gamepads.size(); ++client_index) {
        auto &gamepad = input->gamepads[client_index];
-@@ -1221,7 +1233,12 @@
+@@ -1221,7 +1238,12 @@
       * when the last mouse coordinates were absolute
       */
      if (button == BUTTON_LEFT && release && !input->mouse_left_button_timeout) {
@@ -88,7 +94,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
          if (auto left_released = mouse_press[BUTTON_LEFT]; left_released) {
            // Already released left button
            return;
-@@ -1448,11 +1465,12 @@
+@@ -1448,11 +1470,12 @@
     * @param flags Bit flags that modify the requested operation.
     * @param synthetic_modifiers Byte mask of modifiers to press around the repeated key event.
     */
@@ -103,7 +109,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
        key_press_repeat_id = nullptr;
        return;
      }
-@@ -1461,7 +1479,7 @@
+@@ -1461,7 +1484,7 @@
      send_key_and_modifiers(key_code, false, flags, synthetic_modifiers, state.extended);
      platf::set_input_owner(nullptr);
  
@@ -112,7 +118,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
    }
  
    /**
-@@ -1538,7 +1556,7 @@
+@@ -1538,7 +1561,7 @@
          }
  
          if (config::input.key_repeat_delay.count() > 0) {
@@ -121,7 +127,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
          }
        } else {
          // Already released
-@@ -1673,6 +1691,10 @@
+@@ -1673,6 +1696,10 @@
        BOOST_LOG(warning) << "ControllerNumber out of range ["sv << client_index << ']';
        return -1;
      }
@@ -132,7 +138,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
  
      if (input->keyboard_pad_open) {
        hand_over_keyboard_pad(input, client_index);
-@@ -1737,10 +1759,13 @@
+@@ -1737,10 +1764,13 @@
        input->keyboard_pad_timer = nullptr;
      }
      if (const auto next = input->keyboard_pad.next_change(now)) {
@@ -148,7 +154,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
          }
        },
                                                          std::chrono::ceil<std::chrono::milliseconds>(*next - now)).task_id;
-@@ -2080,8 +2105,14 @@
+@@ -2080,8 +2110,14 @@
        if (platf::BACK & bf_new) {
          // Don't emulate home button if timeout < 0
          if (config::input.back_button_timeout >= 0ms) {
@@ -164,7 +170,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
  
              auto &state = gamepad.gamepad_state;
  
-@@ -2515,37 +2546,23 @@
+@@ -2515,37 +2551,23 @@
      // the input to the OS. This avoids potentially lengthy lock contention
      // in the control stream thread while input is being processed by the OS.
      {
@@ -216,7 +222,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
      }
  
      // Print the final input packet
-@@ -2619,16 +2636,8 @@
+@@ -2619,16 +2641,8 @@
      }
  
      // Keep ownership until the next task is queued. New packets arriving meanwhile
@@ -235,7 +241,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
        schedule_input_packet_task(input);
      }
    }
-@@ -2637,8 +2646,10 @@
+@@ -2637,8 +2651,10 @@
     * @brief Called on the control stream thread to queue an input message.
     * @param input The input context pointer.
     * @param input_data The input message.
@@ -247,7 +253,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
      NV_INPUT_HEADER header {};
      if (!validate_input_packet(input_data, &header)) {
        if (input_data.size() >= sizeof(header)) {
-@@ -2653,16 +2664,8 @@
+@@ -2653,16 +2669,8 @@
        return;
      }
  
@@ -266,7 +272,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
        schedule_input_packet_task(input);
      }
    }
-@@ -2901,6 +2904,10 @@
+@@ -2901,6 +2909,10 @@
        }
      }
  
@@ -277,7 +283,7 @@ which session (by its gamepad feedback queue, as in patch 0046) the input belong
      if (resumed) {
        dispatch_input_task([input, mail = std::move(mail)]() {
          rebind_input(input, mail);
-@@ -2995,8 +3002,7 @@
+@@ -2995,8 +3007,7 @@
          return 0;
        }
  
