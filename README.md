@@ -60,7 +60,7 @@ more by being a good one. Per function and with the sources: [`docs/firmware-mat
 | 8.60 | user report with diagnostics | H.264 at 1080p streams (software decoding on Windows); HEVC failed at its first frame |
 | 11.20 | user reports with logs | H.264 at 1080p and 720p, also over Tailscale. One user's host didn't start, without a log (issue 51) |
 | 11.40 | user reports with diagnostics | H.264 and HEVC at 1080p60, 1440p at a 4K TV |
-| 12.20 | user report | An HEVC stream at 1080p60 (issue 64) |
+| 12.20 | user report with diagnostics | HEVC at 1080p60 with sound; by the user's word also from a mobile network (issue 64) |
 | 12.40 | user reports with diagnostics | HEVC and HDR up to 4K60 |
 | 12.70 | user report with diagnostics | HEVC at 1080p |
 | 13.40 | user report with a log | H.264 at 1080p |
