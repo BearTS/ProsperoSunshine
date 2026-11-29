@@ -1,0 +1,328 @@
+ProsperoSunshine: an input takes only its own session's packets and timers
+
+A client's input is kept by its certificate and taken over by its next session (rebind_input). Patch 0046 keeps an
+ending session from resetting an input that isn't its own any more, but what that session had queued, and the timers it
+had started, still acted on the input after the handover: a button press of the old session passed on to the new
+session's pad, its held Select turned into a PS press there half a second later, its key went on repeating. And once a
+client's gamepads were destroyed, a worker task that had handed itself on behind the destruction (it passes 32 packets a
+turn) went through the packets still queued and made the gamepads again.
+
+The packet queue, its lock and the "a worker has it" flag are replaced by src/input/input_transport.hpp, which knows
+which session (by its gamepad feedback queue, as in patch 0046) the input belongs to:
+
+- input::alloc makes the input the new session's at once, for a new input as for one it takes over.
+- input::passthrough takes the sending session; a packet from a session that doesn't have the input isn't queued, and
+  one the session before it queued is dropped when its turn comes. Two sessions' packets never batch into one.
+- Every handover and the destruction start a new epoch. The Select timer, the delayed left button, key repeat and the
+  keyboard pad's timer keep the epoch they were started in and do nothing once it is over.
+- destroy_gamepads retires the input: nothing is queued or passed on for it any more, so no packet makes a gamepad
+  again, and alloc_gamepad refuses one for a retired input.
+- At the handover the gamepads are set to neutral once (PS5): the old session's release may be among the packets
+  dropped, and its end no longer resets them.
+
+--- a/src/input.cpp
++++ b/src/input.cpp
+@@ -37,6 +37,7 @@
+ #include "input.h"
+ #include "input/keyboard_pad.hpp"
+ #include "control/session_end.hpp"
++#include "input/input_transport.hpp"
+ #include "input/profile_list_edit.hpp"
+ #include "input/title_profile.hpp"
+ #include "logging.h"
+@@ -334,9 +335,10 @@
+     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_event;  ///< Touch port event.
+     platf::feedback_queue_t feedback_queue;  ///< Queue used to deliver controller feedback to the platform backend.
+ 
+-    std::list<std::vector<uint8_t>> input_queue;  ///< Validated input packets waiting for processing.
+-    std::mutex input_queue_lock;  ///< Input queue lock.
+-    bool input_task_scheduled {};  ///< Whether one worker task owns packet dispatch for this stream; guarded by input_queue_lock.
++    /// ProsperoSunshine: the validated input packets waiting for processing, by the session that sent them, and whether
++    /// a worker task has them (src/input/input_transport.hpp). It replaces input_queue, its lock and input_task_scheduled:
++    /// a client's kept input is taken over by its next session, and what the old one queued or timed must not act on it.
++    prospero::TransportQueue<platf::feedback_queue_t, std::vector<uint8_t>> packets;
+ 
+     thread_pool_util::ThreadPool::task_id_t mouse_left_button_timeout {};  ///< Mouse left button timeout.
+ 
+@@ -413,12 +415,17 @@
+     }
+   }
+ 
++  void reset_gamepads(const std::shared_ptr<input_t> &input);
++
+   /**
+    * @brief Destroy the virtual gamepads owned by retained input sessions.
+    *
+    * @param input Retained input session whose gamepads should be destroyed.
+    */
+   void destroy_gamepads(const std::shared_ptr<input_t> &input) {
++    // ProsperoSunshine: nothing more is taken for this input. A worker that handed itself on behind this task, with
++    // packets still queued, would make the gamepads again that are destroyed here; so would a timer.
++    input->packets.retire();
+     if (input->keyboard_pad_timer) {
+       task_pool.cancel(input->keyboard_pad_timer);
+       input->keyboard_pad_timer = nullptr;
+@@ -459,6 +466,11 @@
+   void rebind_input(const std::shared_ptr<input_t> &input, const safe::mail_t &mail) {
+     input->touch_port_event = mail->event<input::touch_port_t>(mail::touch_port);
+     input->feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
++#ifdef __SCE__
++    // What the session before held on the gamepads is let go as the new one takes them: its own release may be among the
++    // packets that are dropped now, and its end no longer resets an input that isn't its own (patch 0046).
++    reset_gamepads(input);
++#endif
+ 
+     for (int client_index = 0; client_index < input->gamepads.size(); ++client_index) {
+       auto &gamepad = input->gamepads[client_index];
+@@ -1221,7 +1233,12 @@
+      * when the last mouse coordinates were absolute
+      */
+     if (button == BUTTON_LEFT && release && !input->mouse_left_button_timeout) {
+-      auto f = [input, release]() {
++      auto f = [input, release, epoch = input->packets.epoch()]() {
++        // ProsperoSunshine: not for a session that no longer has this input.
++        if (!input->packets.current(epoch)) {
++          input->mouse_left_button_timeout = nullptr;
++          return;
++        }
+         if (auto left_released = mouse_press[BUTTON_LEFT]; left_released) {
+           // Already released left button
+           return;
+@@ -1448,11 +1465,12 @@
+    * @param flags Bit flags that modify the requested operation.
+    * @param synthetic_modifiers Byte mask of modifiers to press around the repeated key event.
+    */
+-  void repeat_key(std::weak_ptr<input_t> owner, uint16_t key_code, uint8_t flags, std::byte synthetic_modifiers) {
++  void repeat_key(std::weak_ptr<input_t> owner, uint16_t key_code, uint8_t flags, std::byte synthetic_modifiers, std::uint64_t epoch) {
+     // If key no longer pressed, stop repeating
+     const auto state = key_press[make_kpid(key_code, flags)];
+     const auto input = owner.lock();
+-    if (!state.pressed || !input) {
++    // ProsperoSunshine: nor for a session that no longer has this input (epoch: when the key went down).
++    if (!state.pressed || !input || !input->packets.current(epoch)) {
+       key_press_repeat_id = nullptr;
+       return;
+     }
+@@ -1461,7 +1479,7 @@
+     send_key_and_modifiers(key_code, false, flags, synthetic_modifiers, state.extended);
+     platf::set_input_owner(nullptr);
+ 
+-    key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_period, owner, key_code, flags, synthetic_modifiers).task_id;
++    key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_period, owner, key_code, flags, synthetic_modifiers, epoch).task_id;
+   }
+ 
+   /**
+@@ -1538,7 +1556,7 @@
+         }
+ 
+         if (config::input.key_repeat_delay.count() > 0) {
+-          key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_delay, std::weak_ptr<input_t> {input}, keyCode, packet->flags, synthetic_modifiers).task_id;
++          key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_delay, std::weak_ptr<input_t> {input}, keyCode, packet->flags, synthetic_modifiers, input->packets.epoch()).task_id;
+         }
+       } else {
+         // Already released
+@@ -1673,6 +1691,10 @@
+       BOOST_LOG(warning) << "ControllerNumber out of range ["sv << client_index << ']';
+       return -1;
+     }
++    // ProsperoSunshine: an input whose gamepads were destroyed gets none again.
++    if (input->packets.retired()) {
++      return -1;
++    }
+ 
+     if (input->keyboard_pad_open) {
+       hand_over_keyboard_pad(input, client_index);
+@@ -1737,10 +1759,13 @@
+       input->keyboard_pad_timer = nullptr;
+     }
+     if (const auto next = input->keyboard_pad.next_change(now)) {
+-      input->keyboard_pad_timer = task_pool.pushDelayed([weak = std::weak_ptr {input}]() {
++      input->keyboard_pad_timer = task_pool.pushDelayed([weak = std::weak_ptr {input}, epoch = input->packets.epoch()]() {
+         if (auto input = weak.lock()) {
+           input->keyboard_pad_timer = nullptr;
+-          send_keyboard_pad(input);
++          // Not for a session that no longer has this input: what its keys and mouse held is not the new one's.
++          if (input->packets.current(epoch)) {
++            send_keyboard_pad(input);
++          }
+         }
+       },
+                                                         std::chrono::ceil<std::chrono::milliseconds>(*next - now)).task_id;
+@@ -2080,8 +2105,14 @@
+       if (platf::BACK & bf_new) {
+         // Don't emulate home button if timeout < 0
+         if (config::input.back_button_timeout >= 0ms) {
+-          auto f = [input, controller = packet->controllerNumber]() {
++          auto f = [input, controller = packet->controllerNumber, epoch = input->packets.epoch()]() {
+             auto &gamepad = input->gamepads[controller];
++            // ProsperoSunshine: not for a session that no longer has this input, nor once its gamepads were destroyed:
++            // the PS press it makes up is the old session's held Select, on the new session's pad.
++            if (!input->packets.current(epoch)) {
++              gamepad.back_timeout_id = nullptr;
++              return;
++            }
+ 
+             auto &state = gamepad.gamepad_state;
+ 
+@@ -2515,37 +2546,23 @@
+     // the input to the OS. This avoids potentially lengthy lock contention
+     // in the control stream thread while input is being processed by the OS.
+     {
+-      std::scoped_lock lg(input->input_queue_lock);
+-
+-      // If all entries have already been processed, nothing to do
+-      if (input->input_queue.empty()) {
+-        input->input_task_scheduled = false;
++      // ProsperoSunshine: the queue hands out the next packet of the session that has this input, with the ones behind it
++      // batched into it as before, and drops what an earlier session queued. Nothing left: this worker is done.
++      auto next = input->packets.pop([](std::vector<uint8_t> &first, std::vector<uint8_t> &later) {
++        switch (batch((PNV_INPUT_HEADER) first.data(), (PNV_INPUT_HEADER) later.data())) {
++          case batch_result_e::terminate_batch:
++            return prospero::Batched::stop;
++          case batch_result_e::batched:
++            return prospero::Batched::yes;
++          default:
++            return prospero::Batched::no;
++        }
++      });
++      if (!next) {
+         return false;
+       }
+-
+-      // Pop off the first entry, which we will send
+-      entry = input->input_queue.front();
++      entry = std::move(*next);
+       payload = (PNV_INPUT_HEADER) entry.data();
+-      input->input_queue.pop_front();
+-
+-      // Try to batch with remaining items on the queue
+-      auto i = input->input_queue.begin();
+-      while (i != input->input_queue.end()) {
+-        auto batchable_entry = *i;
+-        auto batchable_payload = (PNV_INPUT_HEADER) batchable_entry.data();
+-
+-        auto batch_result = batch(payload, batchable_payload);
+-        if (batch_result == batch_result_e::terminate_batch) {
+-          // Stop batching
+-          break;
+-        } else if (batch_result == batch_result_e::batched) {
+-          // Erase this entry since it was batched
+-          i = input->input_queue.erase(i);
+-        } else {
+-          // We couldn't batch this entry, but try to batch later entries.
+-          i++;
+-        }
+-      }
+     }
+ 
+     // Print the final input packet
+@@ -2619,16 +2636,8 @@
+     }
+ 
+     // Keep ownership until the next task is queued. New packets arriving meanwhile
+-    // see input_task_scheduled and do not create a competing worker.
+-    bool has_more;
+-    {
+-      std::lock_guard lock {input->input_queue_lock};
+-      has_more = !input->input_queue.empty();
+-      if (!has_more) {
+-        input->input_task_scheduled = false;
+-      }
+-    }
+-    if (has_more) {
++    // see that a worker has the queue and do not create a competing one.
++    if (input->packets.hand_on()) {
+       schedule_input_packet_task(input);
+     }
+   }
+@@ -2637,8 +2646,10 @@
+    * @brief Called on the control stream thread to queue an input message.
+    * @param input The input context pointer.
+    * @param input_data The input message.
++   * @param transport The session it comes from, by its gamepad feedback queue (ProsperoSunshine): a packet of a session
++   *                  that no longer has this input is dropped, here or when its turn comes.
+    */
+-  void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data) {
++  void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const platf::feedback_queue_t &transport) {
+     NV_INPUT_HEADER header {};
+     if (!validate_input_packet(input_data, &header)) {
+       if (input_data.size() >= sizeof(header)) {
+@@ -2653,16 +2664,8 @@
+       return;
+     }
+ 
+-    bool schedule_task = false;
+-    {
+-      std::lock_guard lock {input->input_queue_lock};
+-      input->input_queue.push_back(std::move(input_data));
+-      if (!input->input_task_scheduled) {
+-        input->input_task_scheduled = true;
+-        schedule_task = true;
+-      }
+-    }
+-    if (schedule_task) {
++    using push_e = decltype(input->packets)::Push;
++    if (input->packets.push(std::move(input_data), transport) == push_e::schedule) {
+       schedule_input_packet_task(input);
+     }
+   }
+@@ -2901,6 +2904,10 @@
+       }
+     }
+ 
++    // ProsperoSunshine: the input is this session's from here on, a new one as much as one it takes over. Packets and
++    // timers of the session before it stop counting now, not when the rebind's turn comes on the input thread.
++    input->packets.bind(mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback));
++
+     if (resumed) {
+       dispatch_input_task([input, mail = std::move(mail)]() {
+         rebind_input(input, mail);
+@@ -2995,8 +3002,7 @@
+         return 0;
+       }
+ 
+-      std::lock_guard lock {input->input_queue_lock};
+-      return input->input_queue.size();
++      return input->packets.size();
+     }
+   }  // namespace testing
+ #endif
+--- a/src/input.h
++++ b/src/input.h
+@@ -70,8 +70,15 @@
+ 
+   /**
+    * @brief Queue a raw input message for platform passthrough.
++   *
++   * ProsperoSunshine: with the session it comes from. A client's input is kept and taken over by its next session; the
++   * packets of the one before it, queued or still coming, are dropped (src/input/input_transport.hpp).
++   *
++   * @param input Shared stream input state.
++   * @param input_data The validated or raw input message.
++   * @param transport The sending session's gamepad feedback queue, as alloc() got it from the session's mail.
+    */
+-  void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data);
++  void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const platf::feedback_queue_t &transport);
+ 
+   /**
+    * @brief Initialize global input resources and platform backends.
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -1275,7 +1275,7 @@
+         std::copy(payload.end() - 16, payload.end(), std::begin(iv));
+       }
+ 
+-      input::passthrough(session->input, std::move(plaintext));
++      input::passthrough(session->input, std::move(plaintext), session->owner_queue);
+     });
+ 
+     server->map(packetTypes[IDX_ENCRYPTED], [server](session_t *session, const std::string_view &payload) {
+@@ -1338,7 +1338,7 @@
+       // IDX_INPUT_DATA callback will attempt to decrypt unencrypted data, therefore we need pass it directly
+       if (type == packetTypes[IDX_INPUT_DATA]) {
+         plaintext.erase(std::begin(plaintext), std::begin(plaintext) + 4);
+-        input::passthrough(session->input, std::move(plaintext));
++        input::passthrough(session->input, std::move(plaintext), session->owner_queue);
+       } else {
+         server->call(type, session, next_payload, true);
+       }

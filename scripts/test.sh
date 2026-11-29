@@ -60,6 +60,7 @@ run_test profile_rules_test
 run_test menu_access_test
 run_test stream_list_test
 run_test session_end_test
+run_test input_transport_test
 run_test stream_history_test
 run_test capture_mode_test
 run_test channel_choice_test
