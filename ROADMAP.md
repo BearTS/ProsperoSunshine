@@ -81,7 +81,7 @@ nur ein erfolgreicher Build.
       Sitzungen außerhalb der Slot-Sperre, Eingaben nur von der Sitzung, der die Eingabe gehört, ein Start auf dem Weg zur
       Sitzung hält die App, `/cancel` entscheidet einmal; `src/control/session_end.hpp`, `session_run.hpp`,
       `src/input/input_transport.hpp`, `pad_release.hpp`); die Webseite hat den Reiter „Players“ und
-      „Release controller“ (`SEATS`, `LINKS`, `RELEASEPADS`). Anlass war ein Vorfall beim Besitzer: Ein Gerät mit freier
+      „Release controller“ (`SEATS`, `LINKS`, `RELEASEPADS`). Anlass war ein Vorfall auf der Konsole eines Mitwirkenden (PR 66): Ein Gerät mit freier
       Profilwahl streamte unbeaufsichtigt weiter, ein zweites verband sich und trennte sich wieder, danach nahm das Spiel
       den DualSense an der Konsole nicht an. Logs davon gibt es nicht. **Vermutungen, keine Befunde:**
       - *Ursache.* Entweder hielt das Pad des zweiten Geräts das Profil weiter (Sunshine behielt es bis zum Ende der letzten
@@ -99,6 +99,11 @@ nur ein erfolgreicher Build.
         einem Spieler am Fernseher das Profil nimmt oder ihn abmeldet, ist offen.
       - *Das Spiel nach dem neuen Pad.* Ein Gerät, das später zurückkommt, bekommt ein neues Pad im selben Profil. Ob ein
         Spiel dabei pausiert oder die Konsole wieder fragt (freie Profilwahl), ist nicht gemessen.
+      - *Grenze, so gewollt: Quit, während der Start eines anderen Geräts wartet, und das Gerät kommt nie.* Der Quit beendet
+        nur die eigenen Streams, weil der Start die App hält. Läuft der Start nach 10 s ab, wird die App als beendet
+        markiert, das Spiel aber nicht geschlossen, auch mit `close_game_on_quit` nicht: Der Quit ist dann vorbei. Die
+        andere Reihenfolge schloss das Spiel unter einem Gerät, das unterwegs war. Falls das stört: den Quit merken und das
+        Spiel schließen, wenn der Start abläuft und nichts übrig ist.
     - **Drei Messungen dazu, auf der Konsole** (von 1 und 2 ist gemessen, was ohne DualSense, ohne Spiel vorne und mit
       einem Gerät mit eigenen Profilen geht; der Rest steht aus):
       1. *Zurückgebliebenes Pad oder laufender Stream.* A mit freier Wahl streamt, B kommt dazu (einmal im selben Profil,

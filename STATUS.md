@@ -131,8 +131,9 @@ nacheinander auf derselben Konsole. Wer angemeldet ist, las außer `SEATS` eine 
   - Ohne Eingabe: Das Profil wurde nach 45 s abgemeldet, während Bs Stream lief (Sonde); ein Druck meldete es wieder an
     und setzte das Pad hinein.
 - **Sofort wieder verbinden:** B dreimal ohne Quit getrennt und 0,4 s später neu verbunden: jedes Mal genau ein Pad, `on`,
-  im selben Profil, keine Abmeldefrist, A streamt weiter. Danach getrennt ohne Rückkehr: Pad weg, Profil nach der Frist
-  abgemeldet.
+  im selben Profil, A streamt weiter. Geprüft wurde jeweils einige Sekunden nach dem neuen Pad: dann lief keine
+  Abmeldefrist; zwischen den Sitzungen kann sie kurz anlaufen und endet mit dem neuen Pad. Danach getrennt ohne Rückkehr:
+  Pad weg, Profil nach der Frist abgemeldet.
 - **Quit (`/cancel`) von B, während A streamt:** „Quit from one device while another streams or is about to: ending only
   its stream“; A bekam weiter Bilder und endete nach 104 s von selbst, 0 fehlend.
 - **`SEATS`, `LINKS` und „Players“:** `/api/overview` lieferte `seats` und je Stream `link`; an jedem Prüfpunkt stimmten die
