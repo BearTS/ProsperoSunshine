@@ -342,8 +342,9 @@ std::string ControlServer::handle_locked(const std::string &line, Caller caller)
         in >> uuid;
         const std::string cert = nvhttp::get_cert_by_uuid(uuid);
         if (cert.empty() || !nvhttp::unpair_client(uuid)) return "ERR no such device";
-        // Removing the pairing only stops new connections; a running stream of this device ends here.
-        rtsp_stream::terminate_sessions_by_cert(cert);
+        // Removing the pairing only stops new requests. A running stream of this device ends here, and a launch it was
+        // granted before, waiting for its client or in the middle of its RTSP handshake, starts none (Sunshine patch 0046).
+        rtsp_stream::revoke_client(cert);
         modes_.forget(uuid);
         profiles_.forget(uuid);
         follow_size_.forget(uuid);

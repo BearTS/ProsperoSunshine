@@ -1,0 +1,216 @@
+ProsperoSunshine: an ending session leaves its replacement's input alone, and a removed client's launch is refused
+
+A client's input is kept by its certificate, so a session of the same client that starts while the old one is still
+ending (a reconnect within the ping timeout) gets the same input. When the old session then ended, its reset released
+the buttons, sticks, keys and key repeat the new session was holding. The input answers to its latest session's
+feedback queue (rebind_input): a session now resets the input only while it is still its own
+(src/control/session_end.hpp, resets_input), decided on the input thread after any rebind queued before it.
+
+Removing a pairing only stopped new requests. A launch the client had been granted before waits up to 10 s for it, and
+an RTSP handshake under way doesn't ask who is paired, so either could start a stream after the device was removed.
+rtsp_stream::revoke_client ends the client's sessions as terminate_sessions_by_cert does and notes when: ANNOUNCE
+refuses (403) a session whose launch was granted up to then, under the lock that removal takes, so a session either has
+its slot when the client is removed and ends with the others, or asks afterwards and is refused. A device paired again
+later launches as before.
+
+--- a/src/input.cpp
++++ b/src/input.cpp
+@@ -36,6 +36,7 @@
+ #include "apps/titles.hpp"
+ #include "input.h"
+ #include "input/keyboard_pad.hpp"
++#include "control/session_end.hpp"
+ #include "input/profile_list_edit.hpp"
+ #include "input/title_profile.hpp"
+ #include "logging.h"
+@@ -2743,6 +2744,20 @@
+     task_pool.push(reset_input_state, input);
+   }
+ 
++  void reset(std::shared_ptr<input_t> &input, const platf::feedback_queue_t &transport) {
++    // Decided on the input thread, after a rebind queued before it: a resumed input answers to its new session's queue
++    // from then on (rebind_input), and this session's reset would release what that one holds.
++    task_pool.push([input, transport]() {
++      if (!prospero::resets_input(input->feedback_queue, transport)) {
++        BOOST_LOG(debug) << "Input not reset: a later session of its client took it over"sv;
++        return;
++      }
++      task_pool.cancel(key_press_repeat_id);
++      task_pool.cancel(input->mouse_left_button_timeout);
++      reset_input_state(input);
++    });
++  }
++
+   void terminate_gamepads() {
+     retained_input_map_t inputs;
+     {
+--- a/src/input.h
++++ b/src/input.h
+@@ -34,6 +34,18 @@
+   void reset(std::shared_ptr<input_t> &input);
+ 
+   /**
++   * @brief Reset stream input state for a session that ends, unless a later session of its client took the input over.
++   *
++   * ProsperoSunshine: a client's input is kept by its certificate, so a session of the same client that starts while
++   * the old one is still ending gets the same input. The old session's reset then let go of the buttons, keys and key
++   * repeat the new one holds. The input answers to its latest session's feedback queue: only that session resets it.
++   *
++   * @param input Shared stream input state to reset.
++   * @param transport The ending session's gamepad feedback queue.
++   */
++  void reset(std::shared_ptr<input_t> &input, const platf::feedback_queue_t &transport);
++
++  /**
+    * @brief Destroy every retained virtual gamepad session.
+    *
+    * Retained gamepads survive a paused transport connection so they can be reused on resume. Call this when the
+--- a/src/rtsp.cpp
++++ b/src/rtsp.cpp
+@@ -588,6 +588,10 @@
+         return;
+       }
+ 
++#ifdef __SCE__
++      // When it was granted: a client removed after this may not start a session with it (revoke).
++      launch_session->raised = std::chrono::steady_clock::now();
++#endif
+       // Raise the new launch session to prepare for the RTSP handshake
+       launch_event.raise(std::move(launch_session));
+ 
+@@ -844,6 +848,53 @@
+       BOOST_LOG(info) << "New streaming session started [active sessions: "sv << _session_slots->size() << ']';
+     }
+ 
++#ifdef __SCE__
++    /**
++     * @brief Inserts the session unless its client was removed after its launch was granted.
++     *
++     * Decided under the lock revoke() takes: a session either has its slot when the client is removed, and ends with the
++     * client's others, or asks after it, and is refused.
++     *
++     * @param session The session to insert.
++     * @param launch The launch it comes from.
++     * @return Whether it has a slot now.
++     */
++    bool insert(const std::shared_ptr<stream::session_t> &session, const launch_session_t &launch) {
++      auto lg = _session_slots.lock();
++      if (_revoked.refused(launch.client_cert, launch.raised)) {
++        return false;
++      }
++      _session_slots->emplace(session);
++      BOOST_LOG(info) << "New streaming session started [active sessions: "sv << _session_slots->size() << ']';
++      return true;
++    }
++
++    /**
++     * @brief Ends a removed client's sessions and refuses the launches it was granted up to now.
++     *
++     * Removing the pairing only stops new requests. A launch granted before waits up to 10 s for its client, and an RTSP
++     * handshake that is under way doesn't ask who is paired: either started a stream after the device was removed.
++     *
++     * @param cert The removed client's certificate.
++     */
++    void revoke(std::string_view cert) {
++      sessions_t ended;
++      {
++        auto lg = _session_slots.lock();
++        _revoked.revoke(std::string(cert), std::chrono::steady_clock::now());
++        for (auto i = _session_slots->begin(); i != _session_slots->end();) {
++          if (stream::session::client_cert(*(*i)) == cert) {
++            ended.push_back(*i);
++            i = _session_slots->erase(i);
++          } else {
++            i++;
++          }
++        }
++      }
++      end_sessions(ended, cert);
++    }
++#endif
++
+     /**
+      * @brief Runs an iteration of the RTSP server loop
+      */
+@@ -882,6 +933,9 @@
+     std::unordered_map<std::string_view, cmd_func_t> _map_cmd_cb;
+ 
+     sync_util::sync_t<std::set<std::shared_ptr<stream::session_t>>> _session_slots;
++#ifdef __SCE__
++    prospero::Revocations _revoked;  ///< The clients removed lately; read and written under the lock of _session_slots.
++#endif
+ 
+     boost::asio::io_context io_context;
+     tcp::acceptor acceptor {io_context};
+@@ -933,6 +987,12 @@
+     return server.count_except_cert(cert);
+   }
+ 
++#ifdef __SCE__
++  void revoke_client(std::string_view cert) {
++    server.revoke(cert);
++  }
++#endif
++
+   std::vector<session_info_t> session_infos() {
+     return server.infos();
+   }
+@@ -1477,7 +1537,16 @@
+     }
+ 
+     auto stream_session = stream::session::alloc(config, session);
++#ifdef __SCE__
++    if (!rtsp_server->insert(stream_session, session)) {
++      BOOST_LOG(warning) << "Rejecting a stream whose device was removed after its launch was granted"sv;
++      session.held_ports.reset();
++      respond(sock, session, &option, 403, "Forbidden", req->sequenceNumber, {});
++      return;
++    }
++#else
+     rtsp_server->insert(stream_session);
++#endif
+ 
+     const bool started = stream::session::start(*stream_session, sock.remote_endpoint().address().to_string()) == 0;
+     // ProsperoSunshine: the session holds the ports now, or the start failed; the hold from SETUP is no longer needed.
+--- a/src/rtsp.h
++++ b/src/rtsp.h
+@@ -105,6 +105,8 @@
+ 
+     /// ProsperoSunshine: the stream's UDP ports, held open from the first SETUP until ANNOUNCE starts the session (stream::hold_ports).
+     std::shared_ptr<void> held_ports;
++    /// ProsperoSunshine: when the launch was granted (launch_session_raise); unset for one that never was.
++    std::chrono::steady_clock::time_point raised {};
+   };
+ 
+   /**
+@@ -146,6 +148,15 @@
+   int session_count_except_cert(std::string_view cert);
+ 
+   /**
++   * @brief End a removed client's sessions and refuse the launches it was granted up to now.
++   *
++   * ProsperoSunshine: for a device that was unpaired. Its gamepads go with its sessions.
++   *
++   * @param cert Certificate of the removed client.
++   */
++  void revoke_client(std::string_view cert);
++
++  /**
+    * @brief What the PS5 control socket shows of a running session.
+    */
+   struct session_info_t {
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -2462,7 +2462,12 @@
+       session.controlEnd.view();
+       // Reset input on session stop to avoid stuck repeated keys
+       BOOST_LOG(debug) << "Resetting Input..."sv;
++#ifdef __SCE__
++      // Only while the input is still this session's: a session of the same client that came after it has it now.
++      input::reset(session.input, session.owner_queue);
++#else
+       input::reset(session.input);
++#endif
+ 
+       // If this is the last session, invoke the platform callbacks
+ #ifdef __SCE__
