@@ -17,6 +17,7 @@
 #pragma once
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <map>
 #include <string>
@@ -46,20 +47,27 @@ inline bool last_session_gone(std::size_t slots, bool reserved = false) { return
 // - while the raised launch waits for its client (granted, settled): until its session has its control connection (it
 //   has a slot long before), or it times out, or its client quits or is removed.
 // A reservation that is let go is followed by a look at what is left (the RTSP server's end_sessions with nothing to
-// end): if that was all there was, the app ends then. The RTSP server keeps one of these under the lock of its slots.
+// end): if that was all there was, the app ends then. The RTSP server keeps one of these under the lock of its slots,
+// and takes the waiting launch out of its queue under that lock too.
+// A waiting launch is let go by its id, never by "whatever waits": the end of one launch (its timeout, its session's
+// control connection, its client's quit) may come after the next one was granted, and must not let go of that one's hold.
 class LaunchReservations {
 public:
     void enter() { ++answering_; }
     void leave() {
         if (answering_ > 0) --answering_;
     }
-    void granted(std::string cert) {
+    void granted(std::uint32_t id, std::string cert) {
         waiting_ = true;
+        id_ = id;
         cert_ = std::move(cert);
     }
-    void settled() {
+    // The launch with this id no longer waits. Whether it was the one that did: another launch's hold stays.
+    bool settled(std::uint32_t id) {
+        if (!waiting_ || id_ != id) return false;
         waiting_ = false;
         cert_.clear();
+        return true;
     }
     bool held() const { return answering_ > 0 || waiting_; }
     // Whether the launch that waits is this client's: its quit and its removal drop it.
@@ -68,6 +76,7 @@ public:
 private:
     int answering_ = 0;
     bool waiting_ = false;
+    std::uint32_t id_ = 0;
     std::string cert_;
 };
 

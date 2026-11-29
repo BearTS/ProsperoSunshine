@@ -213,12 +213,12 @@ int main() {
         LaunchReservations launches;
         std::size_t slots = 1;                               // the stream that is about to end
         launches.enter();                                    // /resume: before it looks whether an app runs
-        launches.granted("b");                               // its launch is raised
+        launches.granted(7, "b");                            // its launch is raised
         launches.leave();                                    // the request is answered
         slots = 0;                                           // the last stream ends
         assert(!last_session_gone(slots, launches.held()));  // the app is not marked stopped
         slots = 1;                                           // ANNOUNCE: the new session has its slot
-        launches.settled();                                  // its control connection is there
+        assert(launches.settled(7));                         // its control connection is there
         assert(!last_session_gone(slots, launches.held()));
         slots = 0;                                           // and when it ends, with nothing on its way
         assert(last_session_gone(slots, launches.held()));
@@ -230,7 +230,7 @@ int main() {
         LaunchReservations launches;
         launches.enter();
         assert(!last_session_gone(0, launches.held()));
-        launches.granted("b");
+        launches.granted(7, "b");
         launches.leave();
         assert(!last_session_gone(0, launches.held()));
 
@@ -250,15 +250,15 @@ int main() {
         // B's session is in its slot (being set up) when A's quit looks at what is left after taking A's slots.
         assert(!last_session_gone(1, launches.held()));
         // B has only been granted its launch.
-        launches.granted("b");
+        launches.granted(7, "b");
         assert(!launches.waiting_for("a") && launches.waiting_for("b"));
         assert(!last_session_gone(0, launches.held()));      // A's quit: the app and the game stay for B
         // A's own launch that still waits goes with its quit; then nothing is left, and the app (and with the policy for
         // it, the game) ends.
         LaunchReservations own;
-        own.granted("a");
+        own.granted(8, "a");
         assert(own.waiting_for("a") && !own.waiting_for(""));
-        own.settled();
+        assert(own.settled(8));
         assert(last_session_gone(0, own.held()));
     }
 
@@ -266,11 +266,38 @@ int main() {
     {
         LaunchReservations launches;
         launches.enter();
-        launches.granted("a");
+        launches.granted(7, "a");
         launches.leave();
         assert(!last_session_gone(0, launches.held()));
-        launches.settled();                                  // the 10 s are over
+        assert(launches.settled(7));                         // the 10 s are over
         assert(!launches.waiting_for("a") && last_session_gone(0, launches.held()));
+    }
+
+    // The end of one launch comes after the next one was granted: A's launch is taken out of the queue (its timeout, or
+    // its session's control connection), B's /launch finds none pending, is granted and raised, and only then A's end
+    // lets go of "the launch that waits". That was B's: its request returned, found no slot and no hold, and marked the
+    // app stopped under the session about to start. A launch is let go by its id, so A's end leaves B's hold alone.
+    {
+        LaunchReservations launches;
+        launches.granted(7, "a");                            // A's launch waits
+        launches.enter();                                    // B's /launch is being answered
+        launches.granted(8, "b");                            // A's was taken out a moment ago: B's is granted and raised
+        assert(!launches.settled(7));                        // A's end arrives late: it lets go of nothing
+        launches.leave();                                    // B's request returns
+        assert(launches.waiting_for("b") && !last_session_gone(0, launches.held()));  // the app stays for B's session
+        assert(launches.settled(8));                         // B's session has its control connection
+        assert(!launches.settled(8));                        // and letting go twice does no harm
+        assert(last_session_gone(0, launches.held()));
+    }
+
+    // The mirror, when a client quits or is removed: only its own waiting launch is dropped. One that isn't the one
+    // waiting any more (another client's was granted since) is not, and that one's hold stays.
+    {
+        LaunchReservations launches;
+        launches.granted(8, "b");                            // B's launch is the one that waits now
+        assert(!launches.waiting_for("a"));                  // A quits: there is nothing of A's to drop
+        assert(!launches.settled(7));                        // and an id of A's from before lets go of nothing
+        assert(launches.waiting_for("b") && !last_session_gone(0, launches.held()));
     }
     return 0;
 }
