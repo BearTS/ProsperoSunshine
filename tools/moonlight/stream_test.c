@@ -26,6 +26,7 @@
 // the scripted startup input (see tools/moonlight/av_sync.py, README).
 // --kbm-seq sends keyboard and mouse events, one step per tick interval from --tick-start on: key:VK (press, hold, release),
 // down:VK, up:VK (VK in hex, Windows virtual-key codes), move:DX:DY (in ten reports), click:N (Sunshine's button number),
+// mdown:N and mup:N (a mouse button held, as down: holds a key: for a client that ends while something is held),
 // scroll:N and hscroll:N (120 per notch), text:CHARS (as an on-screen keyboard sends it), abs:X:Y (of 1920x1080).
 // --rfi says the decoder can go on from a frame that follows a reference frame invalidation, as Moonlight does for most
 // HEVC decoders: where the host announces that too, a loss is named by its frame numbers instead of asking for an IDR.
@@ -363,6 +364,10 @@ static int kbm_step(const char *step, int hold_ms) {
     sleep_ms(hold_ms);
     r |= LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, a);
     tlog("input: mouse button %d click -> %d\n", a, r);
+  } else if (sscanf(step, "mdown:%d", &a) == 1) {
+    tlog("input: mouse button %d down -> %d\n", a, LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, a));
+  } else if (sscanf(step, "mup:%d", &a) == 1) {
+    tlog("input: mouse button %d up -> %d\n", a, LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, a));
   } else if (sscanf(step, "scroll:%d", &a) == 1) {
     tlog("input: scroll %d -> %d\n", a, LiSendHighResScrollEvent((short) a));
   } else if (sscanf(step, "hscroll:%d", &a) == 1) {
