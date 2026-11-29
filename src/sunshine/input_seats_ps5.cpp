@@ -108,10 +108,30 @@ bool seat_taken(const input_raw_t &input, int nr, uint32_t user) {
     return false;
 }
 
+// Whether one of the host's pads without a seat of the host's (pad nr aside) plays as the profile, by the console's bus:
+// the console gave it the profile, at its question or because it was the only one signed in without a controller.
+// unknown when the bus doesn't say who one of them plays as. Caller holds input.mutex.
+prospero::Answer unseated_pad_plays_as(const input_raw_t &input, uint32_t user, int nr = -1) {
+    auto answer = prospero::Answer::no;
+    for (int m = 0; m < MAX_GAMEPADS; ++m) {
+        if (m == nr || !input.pads[m] || input.seat[m]) continue;
+        uint32_t owner = 0;
+        if (ps_profile_owner(ps_pad_device_id(input.pads[m]), &owner) != 0)
+            answer = prospero::Answer::unknown;
+        else if (owner == user)
+            return prospero::Answer::yes;
+    }
+    return answer;
+}
+
 // What the host knows of a profile for pad nr (prospero::join_block decides). Asks the console whether it is signed in.
+// A pad of the host's holds it when the host seated it there, and also when the console gave it the profile: the pad of
+// a device that can choose freely plays as a profile the host signed in for another device once that one left (the only
+// one signed in without a controller), and a seat for a third pad would take it away from that pad without a word. While
+// the bus doesn't say who such a pad plays as, the profile counts as free, as before.
 prospero::ProfileUse profile_use(const input_raw_t &input, int nr, uint32_t user) {
     const int signed_in = ps_profile_signed_in(user);
-    return {seat_taken(input, nr, user),
+    return {seat_taken(input, nr, user) || unseated_pad_plays_as(input, user, nr) == prospero::Answer::yes,
             signed_in < 0 ? prospero::Answer::unknown : signed_in ? prospero::Answer::yes : prospero::Answer::no,
             input.host_profiles.knows(user)};
 }
@@ -173,21 +193,6 @@ void release_profile(input_raw_t &input, uint32_t user) {
                     << prospero::sign_out_grace.count() << " s unless a pad joins it again"sv;
 }
 
-// Whether one of the host's pads that got its profile from the console's question (no seat of the host's) plays as the
-// profile; unknown when the bus doesn't say who one of them plays as. Caller holds input.mutex.
-static prospero::Answer unseated_pad_plays_as(const input_raw_t &input, uint32_t user) {
-    auto answer = prospero::Answer::no;
-    for (int m = 0; m < MAX_GAMEPADS; ++m) {
-        if (!input.pads[m] || input.seat[m]) continue;
-        uint32_t owner = 0;
-        if (ps_profile_owner(ps_pad_device_id(input.pads[m]), &owner) != 0)
-            answer = prospero::Answer::unknown;
-        else if (owner == user)
-            return prospero::Answer::yes;
-    }
-    return answer;
-}
-
 // Whether the title the host started for this profile is still open: the system's running game, or else a process of
 // that title, behind the console's screens. Not by the running game alone: one opened before the console's
 // ProsperoSunshine app stays open behind it, and once that app is closed it stays open without being the running game
@@ -223,6 +228,8 @@ static void forget_signed_out(input_raw_t &input, std::chrono::steady_clock::tim
 // a controller the console asked about plays as, and nothing while the console doesn't say. One in front is kept: it
 // stays signed in, and its device may join it again (GitHub issue 52). One that a pad joined again stays the host's.
 // Caller holds input.mutex.
+constexpr int sign_out_tries = 3;
+
 void sign_out_due(input_raw_t &input) {
     const auto now = std::chrono::steady_clock::now();
     forget_signed_out(input, now);
@@ -249,7 +256,19 @@ void sign_out_due(input_raw_t &input) {
             case prospero::SignOut::now: {
                 const int rc = ps_profile_sign_out(user);
                 note_credential_restore();
-                BOOST_LOG(info) << "PS5 input: a profile the host signed in was signed out, its last pad left ("sv << rc << ')';
+                // One that didn't go stays the host's and is tried again, a few times: forgotten, it would stay signed in
+                // for good and count as signed in by someone else. Not for ever, as each try borrows credentials.
+                if (rc != 0 && ++it->tries < sign_out_tries && ps_profile_signed_in(user) != 0) {
+                    BOOST_LOG(error) << "PS5 input: a profile the host signed in couldn't be signed out ("sv << rc << "); it is tried again"sv;
+                    it->at = now + 10s;
+                    ++it;
+                    break;
+                }
+                if (rc != 0)
+                    BOOST_LOG(error) << "PS5 input: a profile the host signed in couldn't be signed out ("sv << rc
+                                     << "); the host leaves it as it is"sv;
+                else
+                    BOOST_LOG(info) << "PS5 input: a profile the host signed in was signed out, its last pad left ("sv << rc << ')';
                 input.host_profiles.forget(user);
                 it = input.sign_out_at.erase(it);
                 break;

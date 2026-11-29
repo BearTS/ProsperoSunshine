@@ -118,6 +118,7 @@ struct input_raw_t {
         uint32_t user;
         std::chrono::steady_clock::time_point at;
         bool told;  // the log said it waits
+        int tries = 0;  // sign-outs that failed
     };
     std::vector<pending_sign_out_t> sign_out_at;
     // The console's welcome screen over a game the host started for a profile it signed in (close_welcome): for each pad,
