@@ -9,6 +9,7 @@
 #include "control/stream_list.hpp"
 #include "control/http_guard.hpp"
 #include "control/link_trace.hpp"
+#include "control/seat_list.hpp"
 #include "control/uuid_lines.hpp"
 #include "input/profile_list_edit.hpp"
 #include "host_control.hpp"
@@ -340,6 +341,14 @@ std::string ControlServer::handle_locked(const std::string &line, Caller caller)
                    '\n';
         }
         return out + "END";
+    }
+    if (command == "SEATS") {
+        ps_console_user users[max_profiles];
+        const int count = ps_console_users(users, static_cast<int>(max_profiles));
+        // Without the console's profiles the controllers are still worth showing.
+        std::vector<uint32_t> ids;
+        for (int i = 0; i < count; ++i) ids.push_back(users[i].id);
+        return seats_answer(platf::seat_facts(ids));
     }
     if (command == "RELEASEPADS") {
         std::string uuid;

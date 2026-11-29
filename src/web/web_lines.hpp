@@ -131,6 +131,47 @@ inline Record app_entry(std::string_view line) {
             {"name", second == std::string_view::npos ? std::string() : std::string(rest.substr(second + 1))}};
 }
 
+// SEATS: "pad key=value ..." per controller and "profile key=value ..." per console profile (control/seat_list.hpp). A
+// line of neither kind, or without its number or id, is left out.
+struct Seats {
+    std::vector<Record> pads, profiles;
+};
+
+inline Seats seats(const std::vector<std::string> &lines) {
+    Seats result;
+    for (const std::string &line : lines) {
+        const std::string_view text = line;
+        if (text.starts_with("pad ")) {
+            Record record = fields(text.substr(4), {});
+            if (record.count("nr")) result.pads.push_back(std::move(record));
+        } else if (text.starts_with("profile ")) {
+            Record record = fields(text.substr(8), {});
+            if (record.count("id")) result.profiles.push_back(std::move(record));
+        }
+    }
+    return result;
+}
+
+// A list of LINKS ("12,-,40", control/link_trace.hpp) as numbers, -1 for "-" and for a value that is no number. "none"
+// and an empty text are an empty list, "-" alone is one unknown value; no more than `limit` values are read.
+inline std::vector<int> number_list(std::string_view text, size_t limit = 600) {
+    std::vector<int> values;
+    if (text.empty() || text == "none") return values;
+    while (values.size() < limit) {
+        const size_t comma = text.find(',');
+        const std::string_view item = text.substr(0, comma);
+        int value = item.empty() || item.size() > 9 ? -1 : 0;
+        for (const char c : item) {
+            if (value < 0) break;
+            value = c >= '0' && c <= '9' ? value * 10 + (c - '0') : -1;
+        }
+        values.push_back(value);
+        if (comma == std::string_view::npos) break;
+        text.remove_prefix(comma + 1);
+    }
+    return values;
+}
+
 // The last `limit` bytes of a log, starting at a line.
 inline std::string tail(std::string_view text, size_t limit) {
     if (text.size() <= limit) return std::string(text);

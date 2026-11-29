@@ -19,6 +19,9 @@ extern "C" {
 
 // Whether the profile is signed in now: 1, 0, or <0 when the system didn't say (then nothing may be signed in or out).
 int ps_profile_signed_in(uint32_t user);
+// The profiles signed in now, at most max of them: their number, or <0 when the system didn't say. One question to the
+// system for all of them.
+int ps_profiles_signed_in(uint32_t *signed_in, int max);
 // Signs the profile in (0, or the system's error). It doesn't ask for the profile's passcode.
 int ps_profile_sign_in(uint32_t user);
 // Signs the profile out (0, or the system's error), with the same borrowed credentials as signing in.

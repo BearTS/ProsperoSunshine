@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "control/seat_list.hpp"
+#include "web/web_lines.hpp"
+#include <cassert>
+using namespace prospero;
+
+int main() {
+    // The host's own controller of a device that can choose freely: the console gave it to its user, the host seated nothing.
+    PadFacts host;
+    host.nr = 0;
+    host.uuid = "UUID-A";
+    host.host = true;
+    host.bus_known = true;
+    host.bus_owner = 0x1b1d9381;
+    host.idle_s = 7;
+    assert(plays_as(host) == 0x1b1d9381);
+    assert(pad_problem(host).empty());
+    assert(pad_line(host) == "pad nr=0 uuid=UUID-A state=on role=host seat=- bus=1b1d9381 as=1b1d9381 idle=7 streaming=1 waits=0 problem=-");
+
+    // Seated by the host, and the bus agrees.
+    PadFacts seated;
+    seated.nr = 1;
+    seated.uuid = "UUID-B";
+    seated.seat = seated.bus_owner = 0x1b1d9382;
+    seated.bus_known = true;
+    seated.input_waits = true;
+    assert(plays_as(seated) == 0x1b1d9382);
+    assert(pad_problem(seated).empty());
+    assert(pad_line(seated) ==
+           "pad nr=1 uuid=UUID-B state=on role=guest seat=1b1d9382 bus=1b1d9382 as=1b1d9382 idle=- streaming=1 waits=1 problem=-");
+
+    // While the bus doesn't say, the host's seat is the best there is.
+    seated.bus_known = false;
+    assert(plays_as(seated) == 0x1b1d9382);
+    assert(pad_problem(seated).empty());
+    assert(pad_line(seated).find(" bus=- as=1b1d9382 ") != std::string::npos);
+
+    // The console took the profile away: the controller plays as nobody.
+    seated.bus_known = true;
+    seated.bus_owner = 0;
+    assert(plays_as(seated) == 0);
+    assert(pad_problem(seated) == "unseated");
+    assert(pad_line(seated).find(" bus=none as=- ") != std::string::npos);
+    assert(pad_line(seated).ends_with(" problem=unseated"));
+    // Or gave the controller to another profile.
+    seated.bus_owner = 0x1b1d9381;
+    assert(plays_as(seated) == 0x1b1d9381);
+    assert(pad_problem(seated) == "moved");
+
+    // A controller of the console's question that nobody answered yet is no problem.
+    PadFacts asked;
+    asked.bus_known = true;
+    assert(plays_as(asked) == 0);
+    assert(pad_problem(asked).empty());
+
+    // A controller left on the console after its device's stream ended: that comes first, whatever else holds.
+    seated.streaming = false;
+    assert(pad_problem(seated) == "kept");
+    assert(pad_line(seated).find(" streaming=0 ") != std::string::npos);
+    host.streaming = false;
+    assert(pad_problem(host) == "kept");
+
+    // A slot without a controller on the console plays as nobody and has no problem, whatever it remembers.
+    for (const auto state : {PadFacts::State::announced, PadFacts::State::watching, PadFacts::State::released}) {
+        PadFacts slot = seated;
+        slot.state = state;
+        assert(plays_as(slot) == 0);
+        assert(pad_problem(slot).empty());
+    }
+    PadFacts released;
+    released.nr = 15;
+    released.state = PadFacts::State::released;
+    assert(pad_line(released) == "pad nr=15 uuid=- state=released role=guest seat=- bus=- as=- idle=- streaming=1 waits=0 problem=-");
+    released.state = PadFacts::State::announced;
+    assert(pad_line(released).find(" state=announced ") != std::string::npos);
+    released.state = PadFacts::State::watching;
+    assert(pad_line(released).find(" state=watching ") != std::string::npos);
+    // A uuid stays one word.
+    released.uuid = "two words";
+    assert(pad_line(released).find(" uuid=- ") != std::string::npos);
+
+    ProfileFacts profile;
+    profile.id = 0x1b1d9381;
+    assert(profile_line(profile) == "profile id=1b1d9381 signed_in=- front=0 host=- sign_out_in=-");
+    profile.signed_in = 1;
+    profile.front = true;
+    profile.host = ProfileFacts::Host::kept;
+    assert(profile_line(profile) == "profile id=1b1d9381 signed_in=1 front=1 host=kept sign_out_in=-");
+    profile.signed_in = 0;
+    profile.front = false;
+    profile.host = ProfileFacts::Host::signed_in;
+    profile.sign_out_in = 31;
+    assert(profile_line(profile) == "profile id=1b1d9381 signed_in=0 front=0 host=signed sign_out_in=31");
+
+    assert(seats_answer({}) == "END");
+    const std::string answer = seats_answer({{host, seated}, {profile}});
+    assert(answer == "OK " + pad_line(host) + "\nOK " + pad_line(seated) + "\nOK " + profile_line(profile) + "\nEND");
+
+    // As the web page reads it (web_lines.hpp).
+    const auto seats = web::seats(web::ok_lines(answer));
+    assert(seats.pads.size() == 2 && seats.profiles.size() == 1);
+    assert(seats.pads[0].at("nr") == "0" && seats.pads[0].at("uuid") == "UUID-A" && seats.pads[0].at("as") == "1b1d9381");
+    assert(seats.pads[0].at("problem") == "kept" && seats.pads[0].at("role") == "host");
+    assert(seats.pads[1].at("seat") == "1b1d9382" && seats.pads[1].at("bus") == "1b1d9381" && seats.pads[1].at("waits") == "1");
+    assert(seats.profiles[0].at("id") == "1b1d9381" && seats.profiles[0].at("host") == "signed" && seats.profiles[0].at("sign_out_in") == "31");
+    // A line of neither kind is left out.
+    assert(web::seats({"something else", "pad", "profile"}).pads.empty());
+    assert(web::seats({"something else", "pad", "profile"}).profiles.empty());
+    return 0;
+}

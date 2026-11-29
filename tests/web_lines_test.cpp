@@ -56,6 +56,24 @@ int main() {
     const auto gone = app_entry("CUSA01234 hidden");
     assert(gone.at("id") == "CUSA01234" && gone.at("state") == "hidden" && gone.at("name").empty());
 
+    // SEATS: the controllers and the profiles apart, anything else left out (the lines themselves: seat_list_test).
+    const auto seated = seats({"pad nr=2 uuid=ABC-1 state=on as=1b1d9381 problem=-", "profile id=1b1d9381 signed_in=1 front=1",
+                               "pad uuid=ABC-2", "profile front=1", "padded nr=1", "profiles id=1", ""});
+    assert(seated.pads.size() == 1 && seated.pads[0].at("nr") == "2" && seated.pads[0].at("problem") == "-");
+    assert(seated.profiles.size() == 1 && seated.profiles[0].at("id") == "1b1d9381" && seated.profiles[0].at("front") == "1");
+
+    // LINKS: a list of numbers with "-" for an unknown one.
+    assert((number_list("12,-,40") == std::vector<int>{12, -1, 40}));
+    assert((number_list("7") == std::vector<int>{7}));
+    assert(number_list("none").empty() && number_list("").empty());
+    // One step whose round trip isn't known is one value, as its "lost" is: the two lists stay as long as each other.
+    assert((number_list("-") == std::vector<int>{-1}));
+    assert((number_list("1,,x,2a,-3,1234567890,5") == std::vector<int>{1, -1, -1, -1, -1, -1, 5}));
+    assert((number_list("1,2,3,4", 2) == std::vector<int>{1, 2}));
+    const auto link = fields("uuid=ABC-1 internet=1 step=2 rtt=15,-,40 lost=0,3,0", {});
+    assert(link.at("uuid") == "ABC-1" && link.at("internet") == "1" && link.at("step") == "2");
+    assert((number_list(link.at("rtt")) == std::vector<int>{15, -1, 40}) && (number_list(link.at("lost")) == std::vector<int>{0, 3, 0}));
+
     assert(tail("short", 100) == "short");
     assert(tail("line one\nline two\nline three\n", 15) == "line three\n");
 

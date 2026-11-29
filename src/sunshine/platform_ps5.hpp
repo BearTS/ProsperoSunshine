@@ -3,12 +3,18 @@
 // interface.
 #pragma once
 
+#include "control/seat_list.hpp"
 #include "input/pad_release.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace platf {
+
+// Who plays as what, for the control socket's SEATS and the web page's Players view (control/seat_list.hpp): the host's
+// controllers by slot, and of each of these console profiles whether it is signed in, in front and the host's. Asks the
+// console (the bus for each controller's profile, the user service for the rest), so not more often than a page polls.
+prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles);
 
 // Takes the controllers of the paired device with this certificate off the console, with its own keyboard and mouse once
 // none of them is left on it; its stream goes on. Each is added again at a new press (not at the next packet of one held

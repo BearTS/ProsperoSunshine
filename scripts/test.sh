@@ -60,6 +60,7 @@ run_test profile_rules_test
 run_test menu_access_test
 run_test stream_list_test
 run_test link_trace_test
+run_test seat_list_test
 run_test session_end_test
 run_test session_run_test -pthread
 run_test pad_release_test

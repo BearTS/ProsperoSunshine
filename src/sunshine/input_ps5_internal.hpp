@@ -104,6 +104,9 @@ struct input_raw_t {
     // Which state of its client adds a released pad again (input/pad_release.hpp): a new press, not the next packet of
     // one that was held while it was taken off.
     std::array<prospero::ReleaseGate, MAX_GAMEPADS> release_gate{};
+    // When each slot's client last pressed or moved something (wakes_pad), for the web page's Players view; unset while it
+    // never did.
+    std::array<std::chrono::steady_clock::time_point, MAX_GAMEPADS> last_used{};
     // Since when the console's bus gives a seated pad to nobody (keep_owners), and whether the log said so.
     std::array<std::chrono::steady_clock::time_point, MAX_GAMEPADS> unseated_since{};
     std::array<bool, MAX_GAMEPADS> unseated_told{};

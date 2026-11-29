@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Who plays as which console profile right now, for the web page's Players view and the control socket's SEATS: each
+// controller the host has on the console or keeps a slot for, and each profile of the console as the host sees it. The
+// platform gathers the facts (input_seats_ps5.cpp, seat_facts); here they become lines, and the two things the page should
+// not have to work out itself: which profile a controller plays as, and whether something about it is wrong.
+// Portable (tests/seat_list_test.cpp).
+#pragma once
+#include "control/device_profiles.hpp"
+#include <string>
+#include <vector>
+
+namespace prospero {
+
+// One slot of the host's controllers (Sunshine's gamepad slots, 0 to 15).
+struct PadFacts {
+    int nr = 0;
+    std::string uuid;  // its paired device; empty when the host doesn't know it
+    // on: a virtual controller is on the console. announced: its client named it, it is added at its first use.
+    // watching: its device has no profile for it now (none, all taken, or signed in on the console by someone else).
+    // released: taken off the console from the web page, it is added again at its next use.
+    enum class State { on, announced, watching, released } state = State::on;
+    bool host = false;      // it holds the host's role (pad_roles.hpp)
+    uint32_t seat = 0;      // the profile the host seated it in; 0 when the console asked or chose
+    bool bus_known = false; // the console's bus said who it gives the controller to
+    uint32_t bus_owner = 0; // that profile, 0 for none (the console's question is still open, or the profile was taken away)
+    long long idle_s = -1;  // seconds since its client last pressed or moved something; -1 when it never did
+    bool streaming = true;  // its device has a running stream; false for a controller kept after its stream ended
+    bool input_waits = false;  // no game is in front and its profile doesn't reach the console's menus (menu_access.hpp)
+};
+
+// One profile of the console.
+struct ProfileFacts {
+    uint32_t id = 0;
+    int signed_in = -1;  // 1, 0, or -1 when the console didn't say
+    bool front = false;  // the profile in front on the console
+    // signed: the host signed it in and signs it out again once no controller of its own sits in it. kept: the host
+    // signed it in and left it signed in because it was in front (profile_rules.hpp, HostProfiles).
+    enum class Host { none, signed_in, kept } host = Host::none;
+    long long sign_out_in = -1;  // seconds until the host looks at signing it out; -1 when it isn't about to
+};
+
+struct SeatFacts {
+    std::vector<PadFacts> pads;
+    std::vector<ProfileFacts> profiles;
+};
+
+// The profile a controller plays as, 0 when nobody can tell: what the console's bus says, or else where the host seated
+// it. Only a controller that is on the console plays.
+inline uint32_t plays_as(const PadFacts &pad) {
+    if (pad.state != PadFacts::State::on) return 0;
+    if (pad.bus_known) return pad.bus_owner;
+    return pad.seat;
+}
+
+// What is wrong with a controller, "" when nothing is:
+//   kept     it is on the console although its device no longer streams. While it is, the profile it plays as has this
+//            controller, and where it was measured an app took input from only one of two controllers of a profile
+//            (docs/status-archive.md): another one, at the console, may be ignored there.
+//   unseated the host seated it in a profile and the console gives it to nobody: the profile was taken away, by another
+//            controller answering for it or by someone signing it out. Its input reaches no one.
+//   moved    the host seated it in a profile and the console gives it to another one.
+inline std::string pad_problem(const PadFacts &pad) {
+    if (pad.state != PadFacts::State::on) return {};
+    if (!pad.streaming) return "kept";
+    if (pad.seat && pad.bus_known && pad.bus_owner == 0) return "unseated";
+    if (pad.seat && pad.bus_known && pad.bus_owner != pad.seat) return "moved";
+    return {};
+}
+
+namespace seat_detail {
+inline std::string user(uint32_t id) { return id ? format_user_id(id) : std::string("-"); }
+inline std::string seconds(long long value) { return value < 0 ? std::string("-") : std::to_string(value); }
+inline std::string word(const std::string &text) {
+    return text.empty() || text.find_first_of(" \n\r") != std::string::npos ? std::string("-") : text;
+}
+}  // namespace seat_detail
+
+// "pad nr=<n> uuid=<uuid|-> state=<on|announced|watching|released> role=<host|guest> seat=<id|-> bus=<id|none|->
+//  as=<id|-> idle=<seconds|-> streaming=<0|1> waits=<0|1> problem=<kept|unseated|moved|->": SEATS, after "OK ".
+// Profile ids are hex as in USERS; bus is "-" while the console's bus didn't say and "none" when it gives the controller
+// to nobody.
+inline std::string pad_line(const PadFacts &pad) {
+    static constexpr const char *states[] = {"on", "announced", "watching", "released"};
+    const std::string problem = pad_problem(pad);
+    return "pad nr=" + std::to_string(pad.nr) + " uuid=" + seat_detail::word(pad.uuid) + " state=" +
+           states[static_cast<int>(pad.state)] + " role=" + (pad.host ? "host" : "guest") + " seat=" + seat_detail::user(pad.seat) +
+           " bus=" + (!pad.bus_known ? std::string("-") : pad.bus_owner ? format_user_id(pad.bus_owner) : std::string("none")) +
+           " as=" + seat_detail::user(plays_as(pad)) + " idle=" + seat_detail::seconds(pad.idle_s) + " streaming=" +
+           (pad.streaming ? "1" : "0") + " waits=" + (pad.input_waits ? "1" : "0") + " problem=" + (problem.empty() ? "-" : problem);
+}
+
+// "profile id=<id> signed_in=<1|0|-> front=<0|1> host=<signed|kept|-> sign_out_in=<seconds|->": SEATS, after "OK ".
+inline std::string profile_line(const ProfileFacts &profile) {
+    return "profile id=" + format_user_id(profile.id) + " signed_in=" +
+           (profile.signed_in < 0 ? "-" : profile.signed_in ? "1" : "0") + " front=" + (profile.front ? "1" : "0") + " host=" +
+           (profile.host == ProfileFacts::Host::signed_in ? "signed" : profile.host == ProfileFacts::Host::kept ? "kept" : "-") +
+           " sign_out_in=" + seat_detail::seconds(profile.sign_out_in);
+}
+
+// The whole answer: the controllers by slot, then the profiles in the order given, then END.
+inline std::string seats_answer(const SeatFacts &facts) {
+    std::string out;
+    for (const auto &pad : facts.pads) out += "OK " + pad_line(pad) + '\n';
+    for (const auto &profile : facts.profiles) out += "OK " + profile_line(profile) + '\n';
+    return out + "END";
+}
+
+}  // namespace prospero

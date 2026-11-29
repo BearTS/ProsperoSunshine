@@ -73,7 +73,7 @@ static mbus_bind_fn setup(void)
 // The system's "no user" in its user id lists and answers.
 #define NO_USER 0xffffffffu
 
-int ps_profile_signed_in(uint32_t user)
+int ps_profiles_signed_in(uint32_t *signed_in, int max)
 {
     {
         const int rc = ps_user_service_ready();
@@ -85,8 +85,19 @@ int ps_profile_signed_in(uint32_t user)
         const int rc = sceUserServiceGetLoginUserIdList(users);
         if (rc) return rc < 0 ? rc : -1;
     }
-    for (int i = 0; i < 32; i++)
-        if ((uint32_t)users[i] == user) return 1;
+    int count = 0;
+    for (int i = 0; i < 32 && count < max; i++)
+        if ((uint32_t)users[i] != NO_USER && users[i] != 0) signed_in[count++] = (uint32_t)users[i];
+    return count;
+}
+
+int ps_profile_signed_in(uint32_t user)
+{
+    uint32_t users[32];
+    const int count = ps_profiles_signed_in(users, 32);
+    if (count < 0) return count;
+    for (int i = 0; i < count; i++)
+        if (users[i] == user) return 1;
     return 0;
 }
 

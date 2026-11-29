@@ -21,6 +21,12 @@
 //                                  lost=<n>,...", then "END": the round-trip time and the requests for a new picture over
 //                                  the last five minutes, a value per step, oldest first, "none" while there is no step
 //                                  yet; internet is a guess from the packet size the client asked for (link_trace.hpp)
+//   SEATS                       -> who plays as what: "OK pad nr=<n> uuid=<uuid|-> state=<on|announced|watching|released>
+//                                  role=<host|guest> seat=<id|-> bus=<id|none|-> as=<id|-> idle=<seconds|-> streaming=<0|1>
+//                                  waits=<0|1> problem=<kept|unseated|moved|->" per controller the host has on the console
+//                                  or keeps a slot for, then "OK profile id=<id> signed_in=<1|0|-> front=<0|1>
+//                                  host=<signed|kept|-> sign_out_in=<seconds|->" per console profile, then "END"
+//                                  (seat_list.hpp)
 //   RELEASEPADS <uuid>          -> takes that device's controllers off the console while its stream goes on; each is added
 //                                  again at a new press. "OK released=<n> refused=<m>" when at least one went (refused:
 //                                  the console didn't remove them, they are still on it as they were and the command can

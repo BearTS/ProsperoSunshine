@@ -79,7 +79,7 @@ int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_
     if (!pad && !input->waiting[id.globalIndex]) {
         input->owner[id.globalIndex] = owner;
         input->watch_told[id.globalIndex] = {};  // a new controller here hears why it doesn't join, whoever was told before
-        input->unseated_since[id.globalIndex] = {};
+        input->last_used[id.globalIndex] = input->unseated_since[id.globalIndex] = {};
         input->unseated_told[id.globalIndex] = input->released[id.globalIndex] = false;
         input->release_gate[id.globalIndex].clear();
         // The host's pad plays as the console's user. Every other one, from another device or a second controller on the
@@ -151,7 +151,7 @@ void free_gamepad(input_t &input, int nr) {
     input->seat[nr] = 0;
     input->switch_since[nr] = {};
     input->switch_done[nr] = false;
-    input->unseated_since[nr] = {};
+    input->last_used[nr] = input->unseated_since[nr] = {};
     input->unseated_told[nr] = false;
     const std::string owner = std::exchange(input->owner[nr], std::string());
     if (input->waiting[nr]) {
@@ -238,6 +238,7 @@ void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_sta
     gamepad_state_t state = client_state;
     if (input->keyboard_ps[nr]) state.buttonFlags |= HOME;
     const bool used = prospero::wakes_pad(state.buttonFlags, state.lt, state.rt, state.lsX, state.lsY, state.rsX, state.rsY);
+    if (used) input->last_used[nr] = std::chrono::steady_clock::now();
     if (input->waiting[nr]) {
         // input/pad_release.hpp decides, and its tests run these same calls: a press of the client's own adds the
         // controller (for one taken off while something was held, only after letting go); a slot that watches or was

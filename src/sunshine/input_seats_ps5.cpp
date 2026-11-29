@@ -762,6 +762,97 @@ void profiles_changed(const std::string &cert, const std::vector<uint32_t> &adde
                   .c_str());
 }
 
+/// Who plays as what (platform_ps5.hpp). Under the input's lock only what the host itself knows of each slot is copied;
+// the console is asked afterwards (the bus for each pad's profile, so a pad the console's question seated shows where it
+// plays too; the user service once for all profiles), and Sunshine for the streams before. A pad that leaves between the
+// copy and the question gets no answer from the bus, or a stale one that the next look corrects.
+prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
+    using State = prospero::PadFacts::State;
+    using Host = prospero::ProfileFacts::Host;
+    struct slot_t {
+        prospero::PadFacts pad;
+        std::string cert;
+        uint64_t device = 0;  // its bus id while it is on the console
+        bool unseated_told = false;
+    };
+    struct pending_t {
+        uint32_t user;
+        long long in;
+    };
+    std::vector<slot_t> slots;
+    std::vector<pending_t> pending;
+    std::vector<uint32_t> signed_by_host, kept, seated;
+    std::vector<std::string> streaming;
+    for (const auto &session : rtsp_stream::session_infos()) streaming.push_back(session.client_cert);
+    const auto seconds = [](std::chrono::steady_clock::duration time) {
+        return std::max<long long>(0, std::chrono::duration_cast<std::chrono::seconds>(time).count());
+    };
+    {
+        std::lock_guard live(live_input_mutex);
+        if (live_input) {
+            const input_raw_t &input = *live_input;
+            std::lock_guard lock(live_input->mutex);
+            const auto now = std::chrono::steady_clock::now();
+            for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
+                if (!input.pads[nr] && !input.waiting[nr]) continue;
+                slot_t slot;
+                slot.cert = input.owner[nr];
+                slot.device = input.pads[nr] ? ps_pad_device_id(input.pads[nr]) : 0;
+                slot.unseated_told = input.unseated_told[nr];
+                prospero::PadFacts &pad = slot.pad;
+                pad.nr = nr;
+                pad.state = input.pads[nr]         ? State::on
+                            : input.released[nr]   ? State::released
+                            : input.spectating[nr] ? State::watching
+                                                   : State::announced;
+                pad.host = input.roles.is_host(nr);
+                pad.seat = input.seat[nr];
+                if (input.last_used[nr].time_since_epoch().count() != 0) pad.idle_s = seconds(now - input.last_used[nr]);
+                pad.input_waits = input.pads[nr] && input.held_back[nr];
+                if (input.pads[nr] && input.seat[nr]) seated.push_back(input.seat[nr]);
+                slots.push_back(std::move(slot));
+            }
+            signed_by_host = input.host_profiles.signed_in;
+            kept = input.host_profiles.kept;
+            for (const auto &entry : input.sign_out_at) pending.push_back({entry.user, seconds(entry.at - now)});
+        }
+    }
+    const auto has = [](const std::vector<uint32_t> &list, uint32_t user) { return std::find(list.begin(), list.end(), user) != list.end(); };
+    prospero::SeatFacts facts;
+    for (slot_t &slot : slots) {
+        prospero::PadFacts &pad = slot.pad;
+        pad.uuid = paired_device(slot.cert).uuid;
+        // A pad of a device the host doesn't know can't be told from one whose stream ended.
+        pad.streaming = slot.cert.empty() || std::find(streaming.begin(), streaming.end(), slot.cert) != streaming.end();
+        if (uint32_t owner = 0; slot.device && ps_profile_owner(slot.device, &owner) == 0) {
+            pad.bus_known = true;
+            pad.bus_owner = owner == PS_PAD_NO_USER ? 0 : owner;
+            // One look that finds a seated pad with nobody says little (right after a seat, around rest mode): it counts
+            // once keep_owners has seen it for a while and said so.
+            if (pad.seat && pad.bus_owner == 0 && !slot.unseated_told) pad.bus_known = false;
+        }
+        facts.pads.push_back(std::move(pad));
+    }
+    uint32_t front = 0;
+    const bool front_known = ps_profile_foreground(&front) == 0;
+    uint32_t signed_in[32];
+    const int signed_in_count = ps_profiles_signed_in(signed_in, 32);
+    for (const uint32_t user : profiles) {
+        prospero::ProfileFacts profile;
+        profile.id = user;
+        profile.signed_in = signed_in_count < 0 ? -1 : std::find(signed_in, signed_in + signed_in_count, user) != signed_in + signed_in_count ? 1 : 0;
+        profile.front = front_known && front == user;
+        profile.host = has(signed_by_host, user) ? Host::signed_in : has(kept, user) ? Host::kept : Host::none;
+        // While a pad of the host sits in it, it isn't about to be signed out, whatever grace still runs (sign_out_due drops
+        // that when its time comes).
+        if (!has(seated, user))
+            for (const auto &entry : pending)
+                if (entry.user == user) profile.sign_out_in = entry.in;
+        facts.profiles.push_back(profile);
+    }
+    return facts;
+}
+
 // Takes a device's controllers off the console (platform_ps5.hpp), as profiles_changed does with one whose profile was
 // taken away: the slot stays and waits, and a new press adds the controller anew, in the role and the profile it gets
 // then. input/pad_release.hpp has the rules: only the removal decides whether a controller went, one the console refused

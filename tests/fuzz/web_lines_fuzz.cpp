@@ -41,6 +41,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                  touch(console_user(*line)) + touch(device_profiles(*line)) + touch(device_follow_size(*line)) +
                  touch(app_entry(*line));
     }
+    // SEATS and LINKS: every record kept has its number or id, and a list holds a value per comma at most.
+    {
+        const Seats seated = seats(ok_lines(answer));
+        for (const Record &pad : seated.pads) total += touch(pad) + pad.at("nr").size();
+        for (const Record &profile : seated.profiles) total += touch(profile) + profile.at("id").size();
+        const std::vector<int> numbers = number_list(text, 50);
+        FUZZ_CHECK(numbers.size() <= 50 && numbers.size() <= static_cast<size_t>(std::count(text.begin(), text.end(), ',')) + 1);
+        for (const int number : numbers) FUZZ_CHECK(number >= -1 && number <= 999999999);
+    }
     (void)total;
     for (size_t limit : {size_t{0}, size_t{1}, size_t{7}, size_t{100}}) {
         const std::string cut = tail(text, limit);
