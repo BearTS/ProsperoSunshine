@@ -77,7 +77,8 @@ DOCKER_ARGS="--network host" STREAM_ARGS="--no-script --hevc" VIDEO_FORMAT=hevc 
 
 HEVC needs both `--hevc` and `VIDEO_FORMAT=hevc`; without `--hevc` the client asks for H.264. On Windows, from Git Bash, build the native client once with `bash tools/moonlight/build_windows.sh`; `run_smoke.sh`
 uses it as long as `DOCKER_ARGS` and `PRE_CMD` are unset. `--no-script` presses nothing; without it the client presses
-buttons on the console. Docker Desktop's network on Windows drops large bursts and falsifies loss and high-bitrate results.
+buttons on the console. Its controller still arrives after 2 s and becomes a pad on the console; `--pads 0` brings none,
+for a client that only watches. Docker Desktop's network on Windows drops large bursts and falsifies loss and high-bitrate results.
 With `--network host` on Linux there is no NAT in between, but whether large bursts arrive complete there is not measured
 yet; `tools/moonlight/udp_burst.py` against `udp_burst_spike.elf` checks it (`tools/moonlight/README.md`). `loss_test.sh`
 always uses the container client. `--rfi` makes the client name lost frames instead of asking for a keyframe (the host

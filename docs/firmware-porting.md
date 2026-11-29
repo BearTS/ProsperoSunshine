@@ -87,7 +87,12 @@ Registrierung beim ResourceArbitrator und Neuladen der Module halfen nicht zuver
 sofort, auch im Spiel; das Projekt startet sich deshalb über den ELF-Loader neu (etwa 10 s Pause). Der Host öffnet auf 13.00
 nach Titelwechseln im selben Prozess wieder, diesen Zustand gab es bei uns so nicht. Anders liegen Issue 56 (`OpenVideo` −1,
 Aufnahme und Remote Play der Konsole scheitern auch) und der Hänger des ResourceArbitrator vom 2026-11-22 (`STATUS.md`): Dort
-half ein neuer Host-Prozess nicht, nur ein Neustart der Konsole.
+half ein neuer Host-Prozess nicht, nur ein Neustart der Konsole. Laut den Kernel-Logs aus Issue 56 (PS5 Pro, 10.20, bis
+2026-11-28) kommt die Konsole auch ohne den Host dorthin: Fünf von neun Fällen begannen bei ihrer eigenen Aufnahme (Ressource
+110 von SceShellUI), einmal hatte der Host seit dem Start die Aufnahme kein einziges Mal geöffnet. Das Zeichen ist immer
+dasselbe: AvControl setzt einen neuen Scan-in und stoppt ihn 20 bis 90 ms später, ein laufender Scan-in wird nie abgebrochen.
+Einmal lief die Aufnahme der Konsole nach einem Absturz von SceShellUI ohne Neustart wieder, ob auch der Host dann öffnet, ist
+offen.
 
 **Wiederöffnen.** PlayBridge wartet vor dem Wiederöffnen auf eine Statusabfrage der Aufnahme (nicht exportiert, `+0x1750`
 auf 13.60, IPC `0xa7000c`; Byte `0x14` gesetzt heißt nicht bereit), alle 16 ms bis zu 2 s, statt blind zu wiederholen. Für
