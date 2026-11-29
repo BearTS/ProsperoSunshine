@@ -8,6 +8,7 @@
 #include "control/stream_history.hpp"
 #include "control/stream_list.hpp"
 #include "control/http_guard.hpp"
+#include "control/link_trace.hpp"
 #include "control/uuid_lines.hpp"
 #include "input/profile_list_edit.hpp"
 #include "host_control.hpp"
@@ -129,6 +130,23 @@ std::string ControlServer::handle(const std::string &line, Caller caller) {
 void ControlServer::note_streams(bool stopping) {
     std::vector<StreamHistory::Live> live;
     const auto sessions = stopping ? std::vector<rtsp_stream::session_info_t>{} : rtsp_stream::session_infos();
+    // Each stream's path over the last minutes (link_trace.hpp), by the same key as the history: a device's next stream
+    // starts its graph anew.
+    std::map<std::string, LinkTrace::Reading> links;
+    std::map<std::string, LinkKey> link_keys;
+    for (const auto &session : sessions) {
+        if (session.client_cert.empty() || session.started.time_since_epoch().count() == 0) continue;
+        const std::string key = session.client_cert + '@' + std::to_string(session.started.time_since_epoch().count());
+        links[key] = {session.rtt_ms > 0 ? static_cast<int>(session.rtt_ms) : -1, static_cast<int>(session.recoveries)};
+        link_keys[session.client_cert] = {key, remote_packet_size(session.packet_size)};
+    }
+    {
+        const long long steady =
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        std::lock_guard lock(mutex_);
+        links_.observe(links, steady);
+        link_keys_ = std::move(link_keys);
+    }
     if (!sessions.empty()) {
         const auto devices = devices_by_cert();
         const auto captures = capture_facts();
@@ -311,6 +329,16 @@ std::string ControlServer::handle_locked(const std::string &line, Caller caller)
         std::string out;
         for (auto record = history_.records().rbegin(); record != history_.records().rend(); ++record)
             out += "OK " + history_line(*record) + '\n';
+        return out + "END";
+    }
+    if (command == "LINKS") {
+        const auto devices = devices_by_cert();
+        std::string out;
+        for (const auto &[cert, link] : link_keys_) {
+            const auto device = devices.find(cert);
+            out += "OK " + link_line(device == devices.end() ? std::string() : device->second.first, link.internet, links_.samples(link.key)) +
+                   '\n';
+        }
         return out + "END";
     }
     if (command == "RELEASEPADS") {

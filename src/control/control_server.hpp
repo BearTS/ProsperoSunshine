@@ -17,6 +17,10 @@
 //                                  mode=<WxH@fps|-> kbps=<n> sent_kbps=<n|-> rtt_ms=<n|-> recoveries=<n> missing_frames=<n>
 //                                  internet=<0|1> uuid=<uuid|-> name=<name>", then "END" (stream_history.hpp; the last 20,
 //                                  kept in <appdata>/stream_history.txt)
+//   LINKS                       -> per running stream "OK uuid=<uuid|-> internet=<0|1> step=<seconds> rtt=<n|->,...
+//                                  lost=<n>,...", then "END": the round-trip time and the requests for a new picture over
+//                                  the last five minutes, a value per step, oldest first, "none" while there is no step
+//                                  yet; internet is a guess from the packet size the client asked for (link_trace.hpp)
 //   RELEASEPADS <uuid>          -> takes that device's controllers off the console while its stream goes on; each is added
 //                                  again at a new press. "OK released=<n> refused=<m>" when at least one went (refused:
 //                                  the console didn't remove them, they are still on it as they were and the command can
@@ -74,6 +78,7 @@
 #include "control/device_follow_size.hpp"
 #include "control/device_modes.hpp"
 #include "control/device_profiles.hpp"
+#include "control/link_trace.hpp"
 #include "control/stream_history.hpp"
 #include "src/thread_safe.h"
 #include <atomic>
@@ -132,6 +137,14 @@ private:
     };
     std::map<std::string, SentSample> sent_[2];
     StreamHistory history_;
+    // Each running stream's path over the last minutes, fed by note_streams, and by client certificate where its samples
+    // are and whether it streams over the internet.
+    struct LinkKey {
+        std::string key;
+        bool internet = false;
+    };
+    LinkTrace links_;
+    std::map<std::string, LinkKey> link_keys_;
 };
 
 }
