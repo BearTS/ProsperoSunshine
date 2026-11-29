@@ -104,6 +104,16 @@ inline void pad_released(WaitingSlot slot, bool held) {
     slot.tried = {};
 }
 
+// Its controller was lost on the console: a profile switch failed, and so did the way back to its profile
+// (input_seats_ps5.cpp, switch_seat). The slot waits as a released one does, so that a press after letting go adds it
+// again and a failure keeps it trying; `held` as for pad_released, and the player is holding the switch then. Shown as
+// watching, not as released: nobody took it off from the web page. Before, the slot ended with no controller and not
+// waiting, and nothing brought the controller back for the rest of the stream.
+inline void pad_lost(WaitingSlot slot, bool held) {
+    pad_released(slot, held);
+    slot.released = false;
+}
+
 // Whether the slot tries to add its controller for this state, at `now`.
 inline bool tries_open(WaitingSlot slot, bool used, bool real, WaitingSlot::clock::time_point now) {
     if (!slot.waiting || !slot.gate.admits(used, real)) return false;

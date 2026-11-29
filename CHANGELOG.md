@@ -74,6 +74,9 @@ removing a device with a launch on its way, 13.00.
     last stream ending.
 - **A device you removed could still start one more stream.** A launch it had been granted just before, waiting for its
   Moonlight or in the middle of connecting, went through. Removing a device now refuses those.
+- A controller whose profile switch failed, and whose way back to its own profile failed too, was gone for the rest of
+  the stream: no press brought it back. It now waits like a released controller, and a press after letting go adds it
+  again.
 - **Release controller says what happened.** If the console doesn't remove a controller, it stays as it was and the page
   says so instead of showing it as released; asking again tries again. With a button, trigger or stick still held, the
   controller comes back only after letting go and pressing anew: a held Select doesn't bring it back when Sunshine

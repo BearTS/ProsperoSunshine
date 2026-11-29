@@ -156,6 +156,27 @@ int main() {
         assert(!watcher.waiting && !watcher.watching);
     }
 
+    // A controller lost in a profile switch whose way back failed too: the player still holds the switch. The slot waits,
+    // shown as watching; letting go and pressing adds the controller again, and a failure keeps it trying.
+    {
+        Flags pad;
+        pad_lost(pad.slot(), true);
+        assert(pad.waiting && pad.watching && !pad.released);
+        assert(!pad.state(true));   // the switch still held
+        assert(!pad.state(false));  // let go
+        assert(pad.state(true));    // a new press tries
+        pad_open_failed(pad.slot());
+        assert(pad.waiting);  // it keeps trying
+        pad.now += 1100ms;
+        assert(pad.state(true));
+        pad_opened(pad.slot());
+        assert(!pad.waiting && !pad.watching && !pad.released && !pad.gate.retries());
+
+        Flags idle;
+        pad_lost(idle.slot(), false);
+        assert(idle.state(true));  // nothing was held: the next press tries at once
+    }
+
     // A slot freed and given to a new controller starts anew.
     {
         Flags pad;

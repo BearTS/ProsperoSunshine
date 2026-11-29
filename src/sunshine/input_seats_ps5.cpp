@@ -672,9 +672,25 @@ static bool switch_seat(input_raw_t &input, int nr, std::size_t &round) {
             }
             input.pads[nr] = nullptr;
             input.roles.detach(nr);
+            // The slot waits as a released one does (prospero::pad_lost): a press after letting go of the switch adds the
+            // controller again, in the profile it gets then. Without it, nothing brought it back for the rest of the stream.
+            const gamepad_state_t &held = input.last_state[nr];
+            const bool holds = prospero::wakes_pad(held.buttonFlags, held.lt, held.rt, held.lsX, held.lsY, held.rsX, held.rsY);
+            set_motors(input, nr, 0, 0);
+            set_triggers(input, nr, prospero::triggers_off);
+            forget_pad_state(input, nr);
+            input.switch_since[nr] = {};
+            input.switch_done[nr] = false;
+            prospero::pad_lost(
+                {input.waiting[nr], input.spectating[nr], input.released[nr], input.release_gate[nr], input.watch_tried[nr]},
+                holds);
+            input.watch_told[nr] = {};
+            close_kbm_without_pad(input, input.owner[nr]);  // its own keyboard and mouse sat where it played, as in release_pads
+            BOOST_LOG(error) << "PS5 virtual pad "sv << nr
+                             << ": the way back to its profile failed too; a press after letting go adds it again"sv;
             release_profile(input, next);
             release_profile(input, current);
-            ps_notify((who + "'s controller was lost switching profiles").c_str());
+            ps_notify((who + "'s controller was lost switching profiles. Press a button to join again").c_str());
             return false;
         }
     }
