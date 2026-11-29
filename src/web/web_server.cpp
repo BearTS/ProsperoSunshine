@@ -167,7 +167,7 @@ struct State {
     Remembered remembered;
     Lockout lockout;
     HealthTracker stream_health;  // the readings the overview's polls leave of each running stream (stream_health.hpp)
-    std::string foreground_id, foreground_name;  // last title whose metadata was read
+    std::string foreground_id, foreground_name;  // last title in front and its name, or its ID again without metadata
     unsigned generation = 0;  // of the login this run serves
 
     bool signed_in(const std::string &token) {
@@ -327,12 +327,12 @@ json foreground_json(State &state) {
     if (result == 0) return {{"state", "system"}};
     if (result < 0 || !valid_title_id(title)) return {{"state", "unknown"}};
     if (state.foreground_id == title) return {{"state", "title"}, {"name", state.foreground_name}};
-    if (const auto meta = read_title_meta("/user", title)) {
-        state.foreground_id = title;
-        state.foreground_name = meta->name;
-        return {{"state", "title"}, {"name", state.foreground_name}};
-    }
-    return {{"state", "title"}, {"name", title}};
+    // A title without metadata there (a PS4 game) is remembered too, under its ID: its files aren't looked for again at
+    // every poll of every open page.
+    const auto meta = read_title_meta("/user", title);
+    state.foreground_id = title;
+    state.foreground_name = meta ? meta->name : std::string(title);
+    return {{"state", "title"}, {"name", state.foreground_name}};
 }
 
 bool experimental(std::string_view key) {
