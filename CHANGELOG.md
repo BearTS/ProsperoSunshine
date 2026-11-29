@@ -55,7 +55,8 @@ removing a device with a launch on its way, 13.00.
     first and its controllers a moment later: a session of the same device starting in between lost its controllers.
   - A device that reconnected while its old session was still ending had the buttons and keys it was holding let go
     when the old session finished. An ending session now leaves its input alone once a later session of the same device
-    has taken it over.
+    has taken it over. What the old session itself held (a key, a mouse button, the keyboard pad's stick) is let go as
+    the new one takes over, and only that device's: another device's keys stay down (Sunshine patch 0050).
   Ending sessions also no longer waits for them while holding the lock a starting session needs.
 - **More of the same, around a reconnect and around Quit** (Sunshine patches 0047 to 0049):
   - What a device's old session had queued or timed still acted on its new one: a press passed on late, a held Select

@@ -1,0 +1,155 @@
+ProsperoSunshine: what a session held is let go through that session, and only what its own input holds
+
+A client's input is kept by its certificate and taken over by its next session (rebind_input). Since patch 0046 the old
+session's end no longer resets an input a later session took over, and since patch 0047 its last packets are dropped,
+its releases among them, so the handover lets go of what the session before held. Patch 0047 did that with
+reset_input_state, as a session's end does. Two things were left:
+
+- That release went out as input without a stream behind it, which reaches only the shared keyboard and mouse. A device
+  with profiles of its own that has a controller on the console presses on its own keyboard and mouse there
+  (kbm_for_input), and those only let go when they leave with the device's last controller. At a handover the
+  controller stays, so a key such a device held when its network dropped stayed down until it was tapped again.
+- reset_input_state lets go of every key and mouse button Sunshine counts as held, whoever holds it: a device that
+  came back let go of what another device was holding at that moment.
+
+rebind_input now calls let_go_at_handover instead: the keys and mouse buttons this input holds come up through the
+session before, where it pressed them (its device's own keyboard and mouse, or the shared ones), and not one that
+another client's input holds too (src/input/input_handover.hpp), as Sunshine counts a key held once, whoever holds it.
+The keyboard pad's state and its timer and the gamepads are let go as before. A release of the left button that still
+waits out its 10 ms delay (absolute mouse) is done at the handover too: its task would find its session over and do
+nothing. The key repeat needs no cancelling: it keeps the epoch it was started in (patch 0047) and stops by itself, so
+another client's repeat goes on.
+
+Not the new session's input: the handover runs on the input thread, which takes its tasks in order, and it is queued in
+input::alloc, before the new session can send anything. One line at info level says that the handover happened and how
+many keys and buttons it let go of.
+
+--- a/src/input.cpp
++++ b/src/input.cpp
+@@ -37,6 +37,7 @@ extern "C" {
+ #include "input.h"
+ #include "input/keyboard_pad.hpp"
+ #include "control/session_end.hpp"
++#include "input/input_handover.hpp"
+ #include "input/input_transport.hpp"
+ #include "input/profile_list_edit.hpp"
+ #include "input/title_profile.hpp"
+@@ -416,7 +417,9 @@ namespace input {
+   }
+ 
+   void reset_gamepads(const std::shared_ptr<input_t> &input);
+-  void reset_input_state(const std::shared_ptr<input_t> &input);
++#ifdef __SCE__
++  void let_go_at_handover(const std::shared_ptr<input_t> &input, const platf::feedback_queue_t &previous);
++#endif
+ 
+   /**
+    * @brief Destroy the virtual gamepads owned by retained input sessions.
+@@ -465,16 +468,19 @@ namespace input {
+    * @param mail Mailbox for the resumed stream connection.
+    */
+   void rebind_input(const std::shared_ptr<input_t> &input, const safe::mail_t &mail) {
++#ifdef __SCE__
++    // The session before, whose keys and mouse buttons come up where it pressed them.
++    const auto previous = input->feedback_queue;
++#endif
+     input->touch_port_event = mail->event<input::touch_port_t>(mail::touch_port);
+     input->feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
+ #ifdef __SCE__
+     // What the session before held is let go as the new one takes the input: its own release may be among the packets
+     // that are dropped now, and its end no longer resets an input that isn't its own (patch 0046). Everything a
+     // session's end lets go of, not only the gamepads: a key, a mouse button or a direction of the keyboard pad held
+-    // across a quick reconnect stayed down until it was pressed again.
+-    task_pool.cancel(key_press_repeat_id);
+-    task_pool.cancel(input->mouse_left_button_timeout);
+-    reset_input_state(input);
++    // across a quick reconnect stayed down until it was pressed again. Through the session before, and only what this
++    // input holds (patch 0050).
++    let_go_at_handover(input, previous);
+ #endif
+ 
+     for (int client_index = 0; client_index < input->gamepads.size(); ++client_index) {
+@@ -2741,6 +2747,83 @@ namespace input {
+     reset_gamepads(input);
+   }
+ 
++#ifdef __SCE__
++  /**
++   * @brief Lets go of what the session before held, as the next session of its client takes the input over.
++   *
++   * ProsperoSunshine: since patches 0046 and 0047 the session before neither resets the input at its end nor gets its
++   * last packets passed on, and its releases may be among them. Runs on the input thread, from rebind_input, before the
++   * new session's first packet. Like reset_input_state, but only this input's keys and mouse buttons come up, not one that
++   * another client's input holds too (src/input/input_handover.hpp): Sunshine counts a key as held once, whoever holds
++   * it. They come up through the session before, where it pressed them (its device's own keyboard and mouse, or the
++   * shared ones). Its key repeat kept the epoch it was over with (patch 0047) and does nothing; a release of the left
++   * button that still waits out its delay is done here.
++   *
++   * @param input The input that is taken over.
++   * @param previous The gamepad feedback queue of the session before.
++   */
++  void let_go_at_handover(const std::shared_ptr<input_t> &input, const platf::feedback_queue_t &previous) {
++    const auto button_bits = [](const auto &buttons) {
++      std::bitset<std::tuple_size_v<std::decay_t<decltype(buttons)>>> bits;
++      for (std::size_t button = 0; button < buttons.size(); ++button) {
++        bits[button] = buttons[button];
++      }
++      return bits;
++    };
++    std::vector<std::bitset<256>> other_keys;
++    std::vector<decltype(button_bits(input->shared_buttons))> other_buttons;
++    {
++      // The other inputs' keys and buttons are written on this thread only: reading them here needs no more than the map.
++      auto &state = retained_input_state();
++      std::lock_guard lock {state.mutex};
++      for (const auto &[id, other] : state.inputs) {
++        if (other != input) {
++          other_keys.push_back(other->shared_keys);
++          other_buttons.push_back(button_bits(other->shared_buttons));
++        }
++      }
++    }
++    const auto keys = prospero::let_go_at_handover(input->shared_keys, other_keys);
++    const auto buttons = prospero::let_go_at_handover(button_bits(input->shared_buttons), other_buttons);
++
++    platf::set_input_owner(&previous);
++    for (auto &[key, state] : key_press) {
++      if (state.pressed && keys[vk_from_kpid(key) & 0x00FF]) {
++        // As reset_keyboard_keys does: the host key that went down, after keybindings.
++        emit_keyboard_update(map_keycode(vk_from_kpid(key) & 0x00FF), true, flags_from_kpid(key), state.extended);
++        state.pressed = false;
++      }
++    }
++    for (std::size_t button = 1; button < buttons.size(); ++button) {
++      if (!buttons[button]) {
++        continue;
++      }
++      if (button < mouse_press.size()) {
++        mouse_press[button] = false;
++      }
++      platf::button_mouse(platf_input, static_cast<int>(button), true);
++    }
++    if (input->mouse_left_button_timeout > DISABLE_LEFT_BUTTON_DELAY) {
++      // Its left button came up but its release waits out the 10 ms of the delay (absolute mouse): that task would find
++      // its session over and do nothing, so the button goes up here.
++      task_pool.cancel(input->mouse_left_button_timeout);
++      input->mouse_left_button_timeout = nullptr;
++      if (!mouse_press[BUTTON_LEFT]) {
++        platf::button_mouse(platf_input, BUTTON_LEFT, true);
++      }
++    }
++    platf::set_input_owner(nullptr);
++
++    input->shared_keys.reset();
++    input->shared_buttons = {};
++    clear_keyboard_pad(*input);
++    input->keyboard_pad_failed = false;  // the new session tries for a pad again, as after a stream that ended
++    reset_gamepads(input);
++    BOOST_LOG(info) << "Input taken over by a later session of its client: what the session before held is let go ("sv
++                    << keys.count() << " keys, "sv << buttons.count() << " mouse buttons, the gamepads and the keyboard pad)"sv;
++  }
++#endif
++
+   /**
+    * @brief Reset the object to its initial empty state.
+    */
