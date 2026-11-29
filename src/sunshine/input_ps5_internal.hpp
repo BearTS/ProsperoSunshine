@@ -98,6 +98,9 @@ struct input_raw_t {
     // it doesn't join at most once every switch_cooldown.
     std::array<bool, MAX_GAMEPADS> spectating{};
     std::array<std::chrono::steady_clock::time_point, MAX_GAMEPADS> watch_tried{}, watch_told{};
+    // Since when the console's bus gives a seated pad to nobody (keep_owners), and whether the log said so.
+    std::array<std::chrono::steady_clock::time_point, MAX_GAMEPADS> unseated_since{};
+    std::array<bool, MAX_GAMEPADS> unseated_told{};
     std::array<bool, MAX_GAMEPADS> active{};  // last state had something pressed or deflected
     std::array<bool, MAX_GAMEPADS> back{};    // Select is down
     std::array<bool, MAX_GAMEPADS> ps_held{}; // a guest's PS or Create press that was held back, logged once per press
@@ -214,6 +217,7 @@ void request_motion(const input_raw_t &input, int nr);
 std::optional<prospero::MenuProfiles> menu_profiles();
 void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_state);
 void forget_pad_state(input_raw_t &input, int nr);
+void close_kbm_without_pad(input_raw_t &input, const std::string &owner);
 
 // input_kbm_ps5.cpp
 void close_own_kbm(input_raw_t &input, const std::string &owner);

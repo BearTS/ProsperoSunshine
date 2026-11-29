@@ -79,6 +79,8 @@ int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_
     if (!pad && !input->waiting[id.globalIndex]) {
         input->owner[id.globalIndex] = owner;
         input->watch_told[id.globalIndex] = {};  // a new controller here hears why it doesn't join, whoever was told before
+        input->unseated_since[id.globalIndex] = {};
+        input->unseated_told[id.globalIndex] = false;
         // The host's pad plays as the console's user. Every other one, from another device or a second controller on the
         // host's, is a guest: the system asks who uses it, and they pick a user or a guest (pad_roles.hpp). The role is
         // the device's from the start; a guest's pad only opens on its first use, as the question can only be answered
@@ -125,6 +127,17 @@ void forget_pad_state(input_raw_t &input, int nr) {
     input.last_state[nr] = {};
     input.keyboard_ps[nr] = input.keyboard_ps_up[nr] = false;
     input.keyboard_ps_until[nr] = {};
+    input.unseated_since[nr] = {};
+    input.unseated_told[nr] = false;
+}
+
+// A device's own keyboard and mouse go once none of its controllers is on the console: they sit where its first one
+// plays (kbm_for_input), and a slot that only waits plays nowhere. From then on its keys play as a controller of their
+// own (keyboard_pad), as for any device without one. Caller holds input.mutex.
+void close_kbm_without_pad(input_raw_t &input, const std::string &owner) {
+    for (int m = 0; m < MAX_GAMEPADS; ++m)
+        if (input.pads[m] && input.owner[m] == owner) return;
+    close_own_kbm(input, owner);
 }
 
 void free_gamepad(input_t &input, int nr) {
@@ -134,25 +147,25 @@ void free_gamepad(input_t &input, int nr) {
     input->seat[nr] = 0;
     input->switch_since[nr] = {};
     input->switch_done[nr] = false;
+    input->unseated_since[nr] = {};
+    input->unseated_told[nr] = false;
+    const std::string owner = std::exchange(input->owner[nr], std::string());
     if (input->waiting[nr]) {
         input->waiting[nr] = false;
         input->roles.detach(nr);
-        input->owner[nr].clear();
         BOOST_LOG(info) << "PS5 virtual pad "sv << nr << (input->spectating[nr] ? " gone, it only watched"sv : " gone, never used"sv);
         input->spectating[nr] = false;
         return;
     }
-    const std::string owner = std::exchange(input->owner[nr], std::string());
     if (!input->pads[nr]) return;
     set_motors(*input, nr, 0, 0);
     set_triggers(*input, nr, prospero::triggers_off);
     const int rc = ps_pad_close(input->pads[nr]);  // sends a neutral state before removal
     removed_device();
     input->pads[nr] = nullptr;
-    // Its device's own keyboard and mouse go with its last controller: from then on they play as a controller of their
-    // own (keyboard_pad), as for any device without one.
-    if (std::none_of(input->owner.begin(), input->owner.end(), [&](const std::string &o) { return o == owner; }))
-        close_own_kbm(*input, owner);
+    // Its device's own keyboard and mouse go with its last controller on the console. A second one the client only
+    // announced doesn't keep them: nothing would take them away once that one goes too, while another device streams.
+    close_kbm_without_pad(*input, owner);
     const bool was_host = input->roles.is_host(nr);
     input->roles.detach(nr);
     forget_pad_state(*input, nr);

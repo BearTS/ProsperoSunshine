@@ -301,9 +301,18 @@ void sign_out_due(input_raw_t &input) {
 // to ask leaves the question up (seen once on 10.20, 2026-11-07), and whoever answers could pick any profile. A device
 // seated back more than a few times is left alone, in case the bus reports its owner some other way. Returns whether it
 // was seated back. Caller holds input.mutex.
-static bool keep_owner(input_raw_t &input, uint64_t device, uint32_t seat) {
+// What the console's bus says of a seated device: nothing (it didn't answer), or that it gives it to nobody, to another
+// profile, or to its own.
+enum class bus_owner_t { unknown, none, other, own };
+
+static bool keep_owner(input_raw_t &input, uint64_t device, uint32_t seat, bus_owner_t *seen = nullptr) {
     uint32_t owner = 0;
-    if (!device || !seat || ps_profile_owner(device, &owner) != 0 || !owner || owner == seat) return false;
+    if (seen) *seen = bus_owner_t::unknown;
+    if (!device || !seat || ps_profile_owner(device, &owner) != 0) return false;
+    if (seen) *seen = !owner ? bus_owner_t::none : owner == seat ? bus_owner_t::own : bus_owner_t::other;
+    // The bus gives it to nobody: nothing is seated back, as that is also what a controller at the console taking the
+    // profile over, or the profile being signed out there, may look like; the caller notes it.
+    if (!owner || owner == seat) return false;
     auto it = std::find_if(input.owner_fixes.begin(), input.owner_fixes.end(), [&](const auto &f) { return f.first == device; });
     if (it == input.owner_fixes.end()) it = input.owner_fixes.insert(input.owner_fixes.end(), {device, 0});
     if (it->second >= 5) return false;
@@ -313,9 +322,40 @@ static bool keep_owner(input_raw_t &input, uint64_t device, uint32_t seat) {
     return rc == 0;
 }
 
+// A seated pad that the bus gives to nobody for unseated_after is said so in the log, once, and again when it plays as its
+// profile again. Nothing else is done about it: whether a controller at the console took the profile, someone signed it
+// out there or the bus only doesn't say isn't known from here (not measured with a controller at the console yet), and
+// the web page's Players view shows such a pad. Caller holds input.mutex.
+constexpr auto unseated_after = 2s;
+
+static void note_unseated(input_raw_t &input, int nr, bus_owner_t seen, bool seated_back) {
+    // While the bus doesn't answer, nothing is known: what was said stays said.
+    if (seen == bus_owner_t::unknown) return;
+    if (seen != bus_owner_t::none) {
+        // Back only when the bus gives it to its profile, or the host just seated it back. With another profile that it
+        // couldn't be seated back from, keep_owner has said so; the count starts anew either way.
+        if (input.unseated_told[nr] && (seen == bus_owner_t::own || seated_back))
+            BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " plays as its profile again"sv;
+        input.unseated_since[nr] = {};
+        input.unseated_told[nr] = false;
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (input.unseated_since[nr].time_since_epoch().count() == 0) input.unseated_since[nr] = now;
+    if (input.unseated_told[nr] || now - input.unseated_since[nr] < unseated_after) return;
+    input.unseated_told[nr] = true;
+    BOOST_LOG(warning) << "PS5 virtual pad "sv << nr
+                       << ": the console no longer gives it to the profile the host seated it in, or to any other; its input reaches "
+                          "no one (another controller may have taken the profile, or it was signed out on the console)"sv;
+}
+
 void keep_owners(input_raw_t &input) {
     for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
-        if (!input.pads[nr] || !input.seat[nr] || !keep_owner(input, ps_pad_device_id(input.pads[nr]), input.seat[nr])) continue;
+        if (!input.pads[nr] || !input.seat[nr]) continue;
+        auto seen = bus_owner_t::unknown;
+        const bool seated_back = keep_owner(input, ps_pad_device_id(input.pads[nr]), input.seat[nr], &seen);
+        note_unseated(input, nr, seen, seated_back);
+        if (!seated_back) continue;
         const auto device = paired_device(input.owner[nr]);
         ps_notify(((device.name.empty() ? "This device"s : device.name) + "'s controller only plays as " +
                    profile_name(input.seat[nr]) + ": it went back to it")
@@ -606,6 +646,8 @@ static bool switch_seat(input_raw_t &input, int nr, std::size_t &round) {
     input.colors[nr] = {};
     input.triggers[nr] = {};
     input.touch[nr].clear();
+    input.unseated_since[nr] = {};  // what the bus said of the pad in its old profile
+    input.unseated_told[nr] = false;
     uint32_t seated = next;
     settle_bus();
     if (ps_pad_open(next, &input.pads[nr]) != 0 || ps_profile_bind(ps_pad_device_id(input.pads[nr]), next) != 0) {
