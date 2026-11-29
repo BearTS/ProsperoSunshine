@@ -17,6 +17,11 @@
 //                                  mode=<WxH@fps|-> kbps=<n> sent_kbps=<n|-> rtt_ms=<n|-> recoveries=<n> missing_frames=<n>
 //                                  internet=<0|1> uuid=<uuid|-> name=<name>", then "END" (stream_history.hpp; the last 20,
 //                                  kept in <appdata>/stream_history.txt)
+//   RELEASEPADS <uuid>          -> takes that device's controllers off the console while its stream goes on; each is added
+//                                  again at a new press. "OK released=<n> refused=<m>" when at least one went (refused:
+//                                  the console didn't remove them, they are still on it as they were and the command can
+//                                  be sent again), "ERR ..." when none was on the console or none went
+//                                  (input/pad_release.hpp)
 //   ENDSTREAM <uuid>            -> ends that device's stream; the game and the others' streams go on ("OK ended" / "ERR ...")
 //   RENAME <uuid> <name>      -> gives a paired device another name ("OK renamed" / "ERR ...")
 //   UNPAIR <uuid>               -> removes a paired device and ends its stream ("OK removed" / "ERR ..."); its profiles go

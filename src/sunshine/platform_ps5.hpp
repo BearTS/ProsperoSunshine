@@ -3,11 +3,20 @@
 // interface.
 #pragma once
 
+#include "input/pad_release.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace platf {
+
+// Takes the controllers of the paired device with this certificate off the console, with its own keyboard and mouse once
+// none of them is left on it; its stream goes on. Each is added again at a new press (not at the next packet of one held
+// while it was taken off), as a new controller is. The profile the host seated one in is the host's to sign out as after
+// any last controller (profile_rules.hpp, sign_out). Returns how many went and how many the console refused to remove:
+// those stay on the console as they were, and the call can be made again (input/pad_release.hpp). For a stream nobody
+// plays on, whose controller would otherwise keep its profile.
+prospero::ReleaseCount release_pads(const std::string &cert);
 
 // A paired device's profiles changed, by its certificate: each of its controllers sitting in a profile the device no
 // longer has leaves it and only watches until a press joins it as one it still has. The stream goes on. `added` are the

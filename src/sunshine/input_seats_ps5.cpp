@@ -761,4 +761,57 @@ void profiles_changed(const std::string &cert, const std::vector<uint32_t> &adde
                        : who + " can now play as " + names + ". Press a button to join")
                   .c_str());
 }
+
+// Takes a device's controllers off the console (platform_ps5.hpp), as profiles_changed does with one whose profile was
+// taken away: the slot stays and waits, and a new press adds the controller anew, in the role and the profile it gets
+// then. input/pad_release.hpp has the rules: only the removal decides whether a controller went, one the console refused
+// to remove stays as it was (on the console, in its profile, with its handle, so the same call can try again), and a slot
+// whose client held something waits for it to let go.
+prospero::ReleaseCount release_pads(const std::string &cert) {
+    prospero::ReleaseCount count;
+    if (cert.empty()) return count;
+    std::lock_guard live(live_input_mutex);
+    if (!live_input) return count;
+    auto &input = *live_input;
+    std::lock_guard lock(input.mutex);
+    for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
+        if (!input.pads[nr] || input.owner[nr] != cert) continue;
+        const uint32_t seated = input.seat[nr];
+        const gamepad_state_t &held = input.last_state[nr];
+        const bool holds = prospero::wakes_pad(held.buttonFlags, held.lt, held.rt, held.lsX, held.lsY, held.rsX, held.rsY);
+        int neutral_rc = 0;
+        const int removal_rc = ps_pad_remove(input.pads[nr], &neutral_rc);
+        if (prospero::pad_removal(neutral_rc, removal_rc) == prospero::PadRemoval::refused) {
+            // Still there, and the host's: its seat, its role and its handle stay, and SEATS goes on showing it.
+            BOOST_LOG(error) << "PS5 virtual pad "sv << nr << " was to be taken off the console from the web page, but the console didn't remove it ("sv
+                             << removal_rc << ", neutral state "sv << neutral_rc << "); it stays as it was"sv;
+            ++count.refused;
+            continue;
+        }
+        removed_device();
+        input.pads[nr] = nullptr;
+        set_motors(input, nr, 0, 0);
+        set_triggers(input, nr, prospero::triggers_off);
+        input.seat[nr] = 0;
+        input.roles.detach(nr);
+        forget_pad_state(input, nr);  // with the X held for the console's welcome screen, if this pad held it
+        input.switch_since[nr] = {};
+        input.switch_done[nr] = false;
+        prospero::pad_released({input.waiting[nr], input.spectating[nr], input.released[nr], input.release_gate[nr], input.watch_tried[nr]},
+                               holds);
+        input.watch_told[nr] = {};
+        BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " taken off the console from the web page"sv
+                        << (neutral_rc ? " (its neutral state didn't go, which no longer matters)"sv : ""sv)
+                        << (holds ? "; its client holds something, a press after letting go adds it again"sv : "; a new press adds it again"sv);
+        release_profile(input, seated);
+        ++count.released;
+    }
+    if (!count.released) return count;
+    // Its own keyboard and mouse sat where its first controller played: they go once none of its controllers is on the
+    // console, also while slots of it wait, and come back with the next one. Not while one the console refused is still on.
+    close_kbm_without_pad(input, cert);
+    const auto device = paired_device(cert);
+    ps_notify(((device.name.empty() ? "A device"s : device.name) + "'s controller was taken off the console. Press a button to join again").c_str());
+    return count;
+}
 }

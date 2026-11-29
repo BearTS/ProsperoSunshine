@@ -92,6 +92,8 @@ thread_local const feedback_queue_t *input_owner = nullptr;
 
 void set_input_owner(const feedback_queue_t *feedback_queue) { input_owner = feedback_queue; }
 
+bool input_from_client() { return input_owner && *input_owner; }
+
 // Which keyboard and mouse on the console the input this thread passes on gets: the one rule, asked only by the seven
 // ways in below (they get null and drop the input).
 // - A device that can choose any profile (or not set yet): the shared ones, as the console's own, as before profiles.

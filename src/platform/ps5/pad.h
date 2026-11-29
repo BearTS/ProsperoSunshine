@@ -73,6 +73,10 @@ int ps_pad_read_output(ps_pad *pad, ps_pad_output *output);
 int ps_pad_neutral(ps_pad *pad);
 // Sends a neutral state, removes the controller and frees the handle. NULL is harmless.
 int ps_pad_close(ps_pad *pad);
+// The same in two steps that are told apart: *neutral (may be NULL) gets the neutral state's result, the return value
+// the removal's. Removed (0): the handle is freed, whatever the neutral state did. Not removed (<0): the controller is
+// still on the console and the handle stays valid, to try again or to give to ps_pad_close.
+int ps_pad_remove(ps_pad *pad, int *neutral);
 
 #ifdef __cplusplus
 }

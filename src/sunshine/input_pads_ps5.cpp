@@ -80,7 +80,8 @@ int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_
         input->owner[id.globalIndex] = owner;
         input->watch_told[id.globalIndex] = {};  // a new controller here hears why it doesn't join, whoever was told before
         input->unseated_since[id.globalIndex] = {};
-        input->unseated_told[id.globalIndex] = false;
+        input->unseated_told[id.globalIndex] = input->released[id.globalIndex] = false;
+        input->release_gate[id.globalIndex].clear();
         // The host's pad plays as the console's user. Every other one, from another device or a second controller on the
         // host's, is a guest: the system asks who uses it, and they pick a user or a guest (pad_roles.hpp). The role is
         // the device's from the start; a guest's pad only opens on its first use, as the question can only be answered
@@ -129,6 +130,9 @@ void forget_pad_state(input_raw_t &input, int nr) {
     input.keyboard_ps_until[nr] = {};
     input.unseated_since[nr] = {};
     input.unseated_told[nr] = false;
+    // The X held on it for the console's welcome screen (close_welcome) went with it: its release must not reach a later
+    // pad in the slot.
+    if (input.welcome_pressed == nr) input.welcome_pressed = -1;
 }
 
 // A device's own keyboard and mouse go once none of its controllers is on the console: they sit where its first one
@@ -153,8 +157,12 @@ void free_gamepad(input_t &input, int nr) {
     if (input->waiting[nr]) {
         input->waiting[nr] = false;
         input->roles.detach(nr);
-        BOOST_LOG(info) << "PS5 virtual pad "sv << nr << (input->spectating[nr] ? " gone, it only watched"sv : " gone, never used"sv);
-        input->spectating[nr] = false;
+        BOOST_LOG(info) << "PS5 virtual pad "sv << nr
+                        << (input->released[nr]     ? " gone, it had been taken off the console from the web page"sv
+                            : input->spectating[nr] ? " gone, it only watched"sv
+                                                    : " gone, never used"sv);
+        input->spectating[nr] = input->released[nr] = false;
+        input->release_gate[nr].clear();
         return;
     }
     if (!input->pads[nr]) return;
@@ -229,25 +237,27 @@ static void hold_back(input_raw_t &input, int nr, const gamepad_state_t &state) 
 void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_state) {
     gamepad_state_t state = client_state;
     if (input->keyboard_ps[nr]) state.buttonFlags |= HOME;
+    const bool used = prospero::wakes_pad(state.buttonFlags, state.lt, state.rt, state.lsX, state.lsY, state.rsX, state.rsY);
     if (input->waiting[nr]) {
-        if (!prospero::wakes_pad(state.buttonFlags, state.lt, state.rt, state.lsX, state.lsY, state.rsX, state.rsY)) return;
-        // A device that may only watch tries again at most once a second while it presses.
-        const auto now = std::chrono::steady_clock::now();
-        if (input->spectating[nr] && now - input->watch_tried[nr] < 1s) return;
-        input->watch_tried[nr] = now;
+        // input/pad_release.hpp decides, and its tests run these same calls: a press of the client's own adds the
+        // controller (for one taken off while something was held, only after letting go); a slot that watches or was
+        // taken off tries at most once a second; and one that was taken off keeps trying until it is on again.
+        const prospero::WaitingSlot slot{input->waiting[nr], input->spectating[nr], input->released[nr], input->release_gate[nr],
+                                         input->watch_tried[nr]};
+        if (!prospero::tries_open(slot, used, input_from_client(), std::chrono::steady_clock::now())) return;
         // This first use only brings up the console's question for the new pad (or, for a device with its own
         // profiles, seats it in the next one); the next press answers it. A watching pad takes a role anew.
         const bool host = input->spectating[nr] && input->roles.attach(nr, input->owner[nr]);
         switch (open_pad(*input, nr, host)) {
             case pad_open::opened:
-                input->waiting[nr] = input->spectating[nr] = false;
+                prospero::pad_opened(slot);
                 break;
             case pad_open::watching:
-                input->spectating[nr] = true;
+                prospero::pad_watches(slot);
                 input->roles.detach(nr);
                 return;
             case pad_open::failed:
-                input->waiting[nr] = input->spectating[nr] = false;
+                prospero::pad_open_failed(slot);
                 input->roles.detach(nr);
                 return;
         }

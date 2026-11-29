@@ -188,6 +188,19 @@ int ps_pad_rest(ps_pad *pad)
     return insert(pad);
 }
 
+int ps_pad_remove(ps_pad *pad, int *neutral)
+{
+    if (neutral) *neutral = 0;
+    if (!pad) return 0;
+    const int sent = ps_pad_neutral(pad);
+    if (neutral) *neutral = sent;
+    struct { uint8_t op; uint8_t pad[7]; uint32_t handle; uint32_t pad2; } del = {5, {0}, (uint32_t)pad->handle, 0};
+    if (ioctl(pad->fd, IOCTL_DELETE, &del) != 0) return errno ? -errno : -EIO;
+    close(pad->fd);
+    free(pad);
+    return 0;
+}
+
 int ps_pad_close(ps_pad *pad)
 {
     if (!pad) return 0;

@@ -7,6 +7,7 @@
 #include "control/menu_access.hpp"
 #include "input/gamepad_map.hpp"
 #include "input/keyboard_map.hpp"
+#include "input/pad_release.hpp"
 #include "input/pad_roles.hpp"
 #include "input/pad_settings.hpp"
 #include "input/pad_touch.hpp"
@@ -98,6 +99,11 @@ struct input_raw_t {
     // it doesn't join at most once every switch_cooldown.
     std::array<bool, MAX_GAMEPADS> spectating{};
     std::array<std::chrono::steady_clock::time_point, MAX_GAMEPADS> watch_tried{}, watch_told{};
+    // A waiting pad that was taken off the console from the web page (release_pads): it is added again at its next use.
+    std::array<bool, MAX_GAMEPADS> released{};
+    // Which state of its client adds a released pad again (input/pad_release.hpp): a new press, not the next packet of
+    // one that was held while it was taken off.
+    std::array<prospero::ReleaseGate, MAX_GAMEPADS> release_gate{};
     // Since when the console's bus gives a seated pad to nobody (keep_owners), and whether the log said so.
     std::array<std::chrono::steady_clock::time_point, MAX_GAMEPADS> unseated_since{};
     std::array<bool, MAX_GAMEPADS> unseated_told{};
@@ -220,6 +226,9 @@ void forget_pad_state(input_raw_t &input, int nr);
 void close_kbm_without_pad(input_raw_t &input, const std::string &owner);
 
 // input_kbm_ps5.cpp
+// Whether the input this thread passes on is what a client sent (a packet of its stream, patch 0022), not a state
+// Sunshine made up itself: its timer for a held Select, a session's reset.
+bool input_from_client();
 void close_own_kbm(input_raw_t &input, const std::string &owner);
 void close_keyboard_mouse(input_raw_t &input);
 void release_keyboard_ps(input_raw_t &input);

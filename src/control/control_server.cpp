@@ -313,6 +313,21 @@ std::string ControlServer::handle_locked(const std::string &line, Caller caller)
             out += "OK " + history_line(*record) + '\n';
         return out + "END";
     }
+    if (command == "RELEASEPADS") {
+        std::string uuid;
+        in >> uuid;
+        if (uuid.empty()) return "ERR usage: RELEASEPADS <uuid>";
+        const std::string cert = nvhttp::get_cert_by_uuid(uuid);
+        if (cert.empty()) return "ERR no such device";
+        // Its stream goes on; each controller is added again at its next use (platform_ps5.hpp).
+        // The answer is what happened (input/pad_release.hpp): one the console refused to remove is still on it, and the
+        // same command tries it again.
+        const ReleaseCount count = platf::release_pads(cert);
+        if (count.released || count.refused)
+            BOOST_LOG(info) << "Control: "sv << count.released << " controller(s) of one device taken off the console, "sv
+                            << count.refused << " the console didn't remove"sv;
+        return release_answer(count);
+    }
     if (command == "ENDSTREAM") {
         std::string uuid;
         in >> uuid;
