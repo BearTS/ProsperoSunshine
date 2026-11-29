@@ -257,16 +257,22 @@ void sign_out_due(input_raw_t &input) {
                 const int rc = ps_profile_sign_out(user);
                 note_credential_restore();
                 // One that didn't go stays the host's and is tried again, a few times: forgotten, it would stay signed in
-                // for good and count as signed in by someone else. Not for ever, as each try borrows credentials.
-                if (rc != 0 && ++it->tries < sign_out_tries && ps_profile_signed_in(user) != 0) {
+                // for good and count as signed in by someone else. Not for ever, as each try borrows credentials. A call
+                // that failed while the console no longer has the profile signed in is one that went: nothing is tried
+                // again, and the log doesn't call it a failure.
+                const bool still_in = rc != 0 && ps_profile_signed_in(user) != 0;
+                if (still_in && ++it->tries < sign_out_tries) {
                     BOOST_LOG(error) << "PS5 input: a profile the host signed in couldn't be signed out ("sv << rc << "); it is tried again"sv;
                     it->at = now + 10s;
                     ++it;
                     break;
                 }
-                if (rc != 0)
+                if (still_in)
                     BOOST_LOG(error) << "PS5 input: a profile the host signed in couldn't be signed out ("sv << rc
                                      << "); the host leaves it as it is"sv;
+                else if (rc != 0)
+                    BOOST_LOG(info) << "PS5 input: a profile the host signed in is signed out, its last pad left (the call for it failed: "sv
+                                    << rc << ')';
                 else
                     BOOST_LOG(info) << "PS5 input: a profile the host signed in was signed out, its last pad left ("sv << rc << ')';
                 input.host_profiles.forget(user);
