@@ -109,6 +109,66 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
 
 ## Neuere Nachweise
 
+### Pads gehen mit ihrem Gerät, „Release controller“ und „Players“ (2026-11-28 und 29, 10.20, Debug-Builds des Zweigs, nicht veröffentlicht)
+
+PS5 Pro mit 10.20, nicht die Konsole der anderen Einträge. Zwei Testclients ohne Fenster: A (`stream_test`, ohne
+Controller, schaut nur zu) und B (`mlharness`, ein Gerät mit zwei eigenen Profilen und einem virtuellen Controller), beide
+auf „PS5 Screen“, kein Spiel vorne. Verglichen wurden die Debug-Datei des Release 0.6.10 und der Debug-Build des Zweigs,
+nacheinander auf derselben Konsole. Wer angemeldet ist, las außer `SEATS` eine eigene Sonde
+(`sceUserServiceGetLoginUserIdList`), unabhängig vom Host.
+
+- **B trennt ohne Quit, A streamt weiter.** 0.6.10: Das Pad von B blieb 117 s an der Konsole, bis auch As Stream endete
+  (erst dann „virtual pad 0 detached“); das Profil, das der Host dafür angemeldet hatte, war 80 s nach Bs Ende laut Sonde
+  noch angemeldet und wurde 45 s nach dem Abhängen abgemeldet. Zweig: „A device has no stream left while another streams
+  on: gamepads kept for it are removed“ und „detached“ 0,4 s nach „CLIENT DISCONNECTED“, abgemeldet 45 s später (`rc 0`),
+  laut Sonde 80 s nach Bs Ende nicht mehr angemeldet. As Stream lief 129 s weiter, 0 fehlende Bilder.
+- **„Release controller“** (`POST /api/streams/release-pads`; Bs Stream läuft weiter, A streamt):
+  - Pad neutral: `released=1 refused=0`, `SEATS` zeigt `released`, das Profil steht in der 45-s-Frist. 6 s ohne Eingabe
+    bleibt es so; ein neuer Druck: „attached in its device's profile“, die Frist ist weg.
+  - ✕ 7 s gehalten: entfernt; kommt weder während des Haltens noch beim Loslassen zurück, erst beim nächsten Druck.
+  - Select 4 s gehalten (`back_button_timeout` 500 ms): kommt weder durch den Timer noch beim Loslassen zurück.
+  - Zweiter Aufruf ohne Pad an der Konsole: HTTP 400 „no controller of that device is on the console“.
+  - Ohne Eingabe: Das Profil wurde nach 45 s abgemeldet, während Bs Stream lief (Sonde); ein Druck meldete es wieder an
+    und setzte das Pad hinein.
+- **Sofort wieder verbinden:** B dreimal ohne Quit getrennt und 0,4 s später neu verbunden: jedes Mal genau ein Pad, `on`,
+  im selben Profil, keine Abmeldefrist, A streamt weiter. Danach getrennt ohne Rückkehr: Pad weg, Profil nach der Frist
+  abgemeldet.
+- **Quit (`/cancel`) von B, während A streamt:** „Quit from one device while another streams or is about to: ending only
+  its stream“; A bekam weiter Bilder und endete nach 104 s von selbst, 0 fehlend.
+- **`SEATS`, `LINKS` und „Players“:** `/api/overview` lieferte `seats` und je Stream `link`; an jedem Prüfpunkt stimmten die
+  angemeldeten Profile mit der Sonde überein. Die Seite wurde mit 92 mitgeschnittenen Antworten dieses Hosts angesehen,
+  lokal ausgeliefert, nicht auf der Seite der Konsole.
+- **`foreground` und `menu_buttons` (29.11.):** ohne Spiel `system`; 0,3 s nach dem Start der Mario-64-Demo `title` mit
+  dem Namen aus der App-Liste, auch während B streamt; nach dem Schließen wieder `system`. B mit zwei Pads, die Demo
+  vorne: das Pad im Profil mit Konsolenmenüs `menu_buttons=1`, das im Profil ohne `menu_buttons=0` (seine Eingabe wartet
+  dann nicht, `waits=0`); nach „Release controller“ (`released=2 refused=0`) beide `0`. Ob PS und Create dabei wirklich
+  ankommen oder nicht, wurde nicht gedrückt.
+- **Stopp des Hosts:** Ein Stand des Zweigs davor endete bei jedem Stopp mit `abort()` (5 von 5 im Kernel-Log; der
+  Destruktor des RTSP-Servers rief beim Prozessende das Ende der Sitzungs-App und der behaltenen Pads auf,
+  `std::terminate` laut Backtrace). Nach der Korrektur in Patch 0045: 3 von 3 Stopps über „Restart host“ der Webseite
+  mit `exit_value=0`, der Selbsttest danach jedes Mal `capture=opens`. Mit diesem Stand liefen „B trennt ohne Quit“
+  (Pad sofort weg, Profil nach 45 s abgemeldet, A streamt weiter) und der ganze Lauf aus „Release controller“, dreimal
+  sofort wieder verbinden und Quit noch einmal: 26 von 26 Prüfungen, A dabei am Kabel.
+- **DualSense an der Konsole neben einem Stream-Pad im selben Profil (29.11., der Besitzer am Controller):** Ein
+  PS4-Spiel vorne im Profil des Besitzers, sein DualSense aus. A streamt und schaut zu; C, ein Gerät mit freier
+  Profilwahl, bringt ein Pad. Die Konsole fragte nicht: Der Bus gab das Pad dem Profil vorne (`SEATS`: `role=host`,
+  `bus=` und `as=` dieses Profil, `menu_buttons=1`), und das Spiel nahm ○ von ihm an (die Pause war weg). Dann den
+  DualSense eingeschaltet und an der Konsole dasselbe Profil gewählt (`switchuser … success` im Kernel-Log): Das Spiel
+  nahm vom DualSense nichts an; `SEATS` zeigte das Stream-Pad weiter `on` im selben Profil, ohne `problem`, die Sonde nur
+  dieses eine Profil angemeldet. C ohne Quit getrennt, A streamt weiter: „gamepads kept for it are removed“ und
+  „detached“ 0,3 s später, und das Spiel nahm den DualSense an. Mit 0.6.10 wäre das Pad bis zum Ende von As Stream
+  geblieben (erster Punkt). `foreground` nannte bei diesem PS4-Titel die Titel-ID statt des Namens; er steht nicht in der
+  App-Liste.
+- **Streams, Home-Bildschirm, 30 s:** H.264 1080p60 1791 Bilder, HEVC 1080p60 1794, je 0 fehlend.
+
+Nicht gemessen: die Frage der Konsole bei freier Profilwahl (hier kam keine, das Profil vorne hatte keinen Controller),
+„Release controller“ neben einem DualSense, eine Konsole, die ein Pad nicht entfernt (`refused`), `UNPAIR` mit einem
+gewährten Start, 13.00 und der normale Build.
+
+Daneben, ohne Bezug zum Zweig: Dreimal endete As Stream mit „Ping Timeout“ (einmal mit 0.6.10 nach 118 s, zweimal mit dem
+Zweig nach 150 s und 33 s). A hing dabei am WLAN, seine Umlaufzeit stieg in den Sekunden davor von 1 bis 2 ms auf 15 bis
+30 ms; mit A am Kabel kam es im selben Lauf nicht vor. Die Ursache ist nicht belegt.
+
 ### Release 0.6.10 auf der Konsole, lokale Builds (2026-11-28, 13.00)
 
 Konsolenrunden p73 mit dem Kandidaten `f8dc3b15` und p74 mit `7734b054` (derselbe Stand plus die Korrektur im Eintrag

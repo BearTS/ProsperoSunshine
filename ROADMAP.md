@@ -75,6 +75,43 @@ nur ein erfolgreicher Build.
     Host einen echten Controller an der Konsole erkennt, was ein Stream-Pad mit zwei DualSense an der Konsole macht, und ein
     echter Controller, der über die Benutzerauswahl der Konsole dazukommt. Danach, falls noch nötig, ein Schalter „Guests can
     only play“.
+    - **Wer hält welches Profil (nicht veröffentlicht; auf 10.20 gemessen ist, was in `STATUS.md` unter „Pads gehen mit
+      ihrem Gerät“ steht, alles Übrige hier nicht):** Die Pads eines Geräts gehen jetzt mit
+      seiner letzten Sitzung, auch wenn ein anderes Gerät weiter streamt (Sunshine-Patches 0045 bis 0049: Ende von
+      Sitzungen außerhalb der Slot-Sperre, Eingaben nur von der Sitzung, der die Eingabe gehört, ein Start auf dem Weg zur
+      Sitzung hält die App, `/cancel` entscheidet einmal; `src/control/session_end.hpp`, `session_run.hpp`,
+      `src/input/input_transport.hpp`, `pad_release.hpp`); die Webseite hat den Reiter „Players“ und
+      „Release controller“ (`SEATS`, `LINKS`, `RELEASEPADS`). Anlass war ein Vorfall beim Besitzer: Ein Gerät mit freier
+      Profilwahl streamte unbeaufsichtigt weiter, ein zweites verband sich und trennte sich wieder, danach nahm das Spiel
+      den DualSense an der Konsole nicht an. Logs davon gibt es nicht. **Vermutungen, keine Befunde:**
+      - *Ursache.* Entweder hielt das Pad des zweiten Geräts das Profil weiter (Sunshine behielt es bis zum Ende der letzten
+        Sitzung), oder das Pad des noch laufenden ersten Streams hielt es, oder die Konsole hat den DualSense beim Anmelden
+        eines Stream-Pads abgemeldet (`DEVICE_REMOVED`, `docs/status-archive.md`, „Mehrere Controller am selben Nutzer“).
+        Welche davon es war, ist offen; dass eine App nur einen von zwei Controllern desselben Nutzers annimmt, ist dort mit
+        einzelnen Titeln beobachtet, keine Regel der Konsole. Gemessen ist seither der erste Weg mit einem Titel
+        (`STATUS.md`, „Pads gehen mit ihrem Gerät“): Solange ein Stream-Pad im Profil des Besitzers saß, nahm das Spiel vom
+        DualSense nichts an, obwohl die Konsole ihn im selben Profil angemeldet hatte; sobald das Pad weg war, nahm es ihn
+        an. Abgemeldet hat die Konsole den DualSense dabei nicht.
+      - *Ein DualSense übernimmt ein Profil.* Was der Bus dann für das vom Host gesetzte Pad meldet (niemand, ein anderes
+        Profil, Fehler), ist nicht gemessen. Bis dahin bleibt es dabei: höchstens fünf Rückbindungen bei einem anderen
+        Profil, keine bei „niemand“ (nur Log und Anzeige), Abmelden 45 s nach dem letzten Pad, und ein Profil, das vorne
+        angemeldet blieb, darf sein Gerät jederzeit wieder nehmen. Der Host sieht keine echten Controller; ob er damit
+        einem Spieler am Fernseher das Profil nimmt oder ihn abmeldet, ist offen.
+      - *Das Spiel nach dem neuen Pad.* Ein Gerät, das später zurückkommt, bekommt ein neues Pad im selben Profil. Ob ein
+        Spiel dabei pausiert oder die Konsole wieder fragt (freie Profilwahl), ist nicht gemessen.
+    - **Drei Messungen dazu, auf der Konsole** (von 1 und 2 ist gemessen, was ohne DualSense, ohne Spiel vorne und mit
+      einem Gerät mit eigenen Profilen geht; der Rest steht aus):
+      1. *Zurückgebliebenes Pad oder laufender Stream.* A mit freier Wahl streamt, B kommt dazu (einmal im selben Profil,
+         einmal in einem anderen) und geht per Trennen, per Zeitüberschreitung und per Quit. Dazu `STREAMS`, `SEATS` und
+         im Log `virtual pad N detached`; dann der DualSense im Spiel und im Home-Menü, und `DEVICE_REMOVED` im Klog.
+         Reagiert er, sobald nur das Pad von B weg ist, war es das zurückgebliebene Pad; erst nach „Release controller“
+         für A, genügt der vergessene Stream.
+      2. *Wiederverbinden nach 10 s und „Release controller“ mit einem Gerät.* An- und Abmelden des Pads, Profil,
+         Reaktion desselben Spiels, Zustand nach 45 s. Dasselbe mit einem zweiten Stream, und `RELEASEPADS` bei gehaltener
+         Taste (das Pad darf erst nach dem Loslassen und einem neuen Druck zurückkommen).
+      3. *Ein DualSense nimmt ein gesetztes Profil, dann eines in der Frist.* Zuerst: Was meldet der Bus, erscheint
+         `seated back`? Dann Profil U am DualSense nehmen, während V vorne ist, 45 s warten: Wird U abgemeldet, und kann
+         ein für U zugelassenes Gerät es zurücknehmen?
 14. **Webseite (Issue #21):** seit 0.4.0 im Release, auf 13.00 gemessen (`STATUS.md`, „Webseite“). Offen:
     - die Seite im Browser am PC (am Handy angesehen, ohne Befund);
     - PIN-Eingabe, „End stream“ während eines Streams, Umbenennen und Entfernen über die Seite;
