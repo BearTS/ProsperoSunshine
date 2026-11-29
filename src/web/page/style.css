@@ -210,7 +210,102 @@ button.badge.trusted:hover { border-color: var(--ok); }
   overflow-wrap: anywhere;
 }
 
+/* Players: who plays as which profile, the streams and their ping. Numbers that change at every poll keep their width. */
+.nums { font-variant-numeric: tabular-nums; }
+.icon {
+  width: 1.15em; height: 1.15em; flex: none; vertical-align: -.2em;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.players { display: grid; gap: 16px; min-width: 0; }
+.players h2 { display: flex; align-items: center; gap: .5rem; }
+.players .intro { margin: -.35rem 0 .75rem; font-size: .9em; }
+.players-summary { margin: 0; font-weight: 600; }
+.players-summary .muted { font-weight: 400; }
+.old-host { margin: .75rem 0 0; padding: .5rem .75rem; border-left: 4px solid var(--warn); border-radius: 8px; background: var(--bg); }
+.players .badge, .players-line .badge { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+.players .badge .icon { width: 1.05em; height: 1.05em; }
+.badge.front { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.badge.signed, .badge.plays { color: var(--ok); border-color: var(--ok); }
+.badge.off { color: var(--muted); border-style: dashed; }
+.badge.host-signed { color: var(--warn); border-color: var(--warn); }
+.badge.watches { color: var(--accent); border-color: var(--accent); }
+.badge.waits { color: var(--warn); border-color: var(--warn); }
+.badge.net.internet { border-color: var(--control-line); font-weight: 600; }
+.badge.ping.good { color: var(--ok); border-color: var(--ok); }
+.badge.ping.fair { color: var(--warn); border-color: var(--warn); }
+.badge.ping.poor { color: var(--danger); border-color: var(--danger); font-weight: 600; }
+
+.alerts { display: grid; gap: .5rem; }
+.alert {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem .6rem; align-items: start;
+  padding: .75rem; border: 1px solid var(--danger); border-left-width: 4px; border-radius: var(--radius); background: var(--card);
+}
+.alert > .icon { color: var(--danger); width: 1.3em; height: 1.3em; margin-top: .05rem; }
+.alert p { margin: 0; overflow-wrap: anywhere; }
+.alert-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: .5rem; }
+
+.players .avatar { width: 22px; height: 22px; flex: none; border-radius: 50%; object-fit: cover; background: var(--bg); }
+.players .avatar.big { width: 40px; height: 40px; }
+.players .avatar.blank {
+  display: inline-grid; place-items: center; border: 1px solid var(--control-line); color: var(--muted);
+  font-size: .7rem; font-weight: 600; line-height: 1;
+}
+.players .avatar.big.blank { font-size: 1rem; }
+
+.list li.pcard { display: grid; gap: .45rem; align-items: start; min-width: 0; }
+.pc-head { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; min-width: 0; }
+.pc-head .title { margin-right: .15rem; }
+.pc-name { display: grid; gap: .3rem; flex: 1 1 200px; min-width: 0; }
+.badges { display: flex; flex-wrap: wrap; gap: .3rem; }
+.holders { display: grid; gap: .3rem; margin-left: calc(40px + .6rem); }
+.holder {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .55rem; min-width: 0;
+  padding: .35rem .6rem; border-left: 4px solid var(--line); border-radius: 6px; background: var(--bg); font-size: .92em;
+}
+.holder.bad { border-left-color: var(--danger); }
+.holder.quiet { color: var(--muted); }
+.holder.quiet strong { color: var(--text); font-weight: 600; }
+.holder > span, .holder > strong { overflow-wrap: anywhere; }
+.players button.link {
+  padding: .15rem 0; min-height: 24px; border: 0; background: none; font-weight: 600; text-align: left;
+  text-decoration: underline dotted; text-underline-offset: 3px; overflow-wrap: anywhere;
+}
+.players button.link:hover, .players button.link:focus-visible { color: var(--accent); }
+.play { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+.play > span { overflow-wrap: anywhere; }
+.play > .icon { color: var(--accent); }
+.play.watch { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.play.watch > .icon { margin-top: .2rem; }
+.fact { white-space: nowrap; }
+.who { display: inline-flex; align-items: center; gap: .35rem; }
+.oddity { margin: 0; padding: .35rem .6rem; border-left: 4px solid var(--warn); border-radius: 6px; background: var(--bg); font-size: .9em; }
+.link-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.spark-box { position: relative; flex: 1 1 180px; max-width: 340px; min-width: 150px; }
+.spark { display: block; width: 100%; height: 48px; background: var(--bg); border-radius: 6px; }
+.spark .line { fill: none; stroke: var(--accent); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.spark .base { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.spark .lost { fill: var(--danger); }
+.spark-top {
+  position: absolute; top: 1px; left: 4px; padding: 0 .2rem; border-radius: 4px; background: var(--bg);
+  font-size: .7rem; line-height: 1.2; color: var(--muted); pointer-events: none;
+}
+.spark-stats { font-size: .85em; color: var(--muted); }
+.pc-foot { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: .6rem 1rem; }
+.pc-foot > .link-row { flex: 1 1 420px; min-width: 0; }
+.pc-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin-left: auto; }
+.rest { display: grid; gap: .4rem; margin-top: .25rem; }
+.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem .5rem; }
+.chip {
+  display: inline-flex; align-items: center; gap: .35rem; padding: .15rem .6rem .15rem .2rem;
+  border: 1px dashed var(--line); border-radius: 99px; font-size: .9em; color: var(--muted);
+}
+.list.watch li { gap: .25rem .75rem; }
+.list.watch li .icon { color: var(--accent); }
+.players-line { margin: 0 0 .75rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; }
+
 @media (max-width: 640px) {
+  .holders { margin-left: 0; }
+  .pc-actions { justify-content: flex-start; margin-left: 0; }
   .actions { margin-left: 0; }
   .setting { grid-template-columns: 1fr; }
   .setting .control { grid-column: 1; grid-row: auto; }

@@ -392,7 +392,41 @@ Record stream_record(std::string_view line) { return fields(line, "name"); }
 
 // The running streams with the page's verdict on each (stream_health.hpp): "health" is null, or the plain line and the numbers
 // behind it. The key tells a stream's readings apart across polls: its device's uuid, else its address.
-json streams_json(const std::vector<std::string> &lines, HealthTracker &tracker) {
+// LINKS by device: {"internet": bool, "step": seconds, "rtt": [ms or null, ...], "lost": [n, ...]}, a value per step,
+// oldest first (control/link_trace.hpp). The Players view draws its small graph from it.
+std::map<std::string, json> links_json(const std::vector<std::string> &lines) {
+    std::map<std::string, json> links;
+    for (const auto &line : lines) {
+        const Record record = fields(line, {});
+        const auto field = [&record](const char *key) {
+            const auto it = record.find(key);
+            return it == record.end() ? std::string() : it->second;
+        };
+        if (field("uuid").empty() || field("uuid") == "-") continue;
+        // A value of each per step: a line whose lists differ in length is cut to the shorter one.
+        const std::vector<int> round_trips = number_list(field("rtt")), requests = number_list(field("lost"));
+        const size_t steps = std::min(round_trips.size(), requests.size());
+        json rtt = json::array(), lost = json::array();
+        for (size_t i = 0; i < steps; ++i) {
+            rtt.push_back(round_trips[i] < 0 ? json(nullptr) : json(round_trips[i]));
+            lost.push_back(std::max(0, requests[i]));
+        }
+        const std::vector<int> step = number_list(field("step"), 1);
+        links[field("uuid")] = {{"internet", field("internet") == "1"},
+                                {"step", step.empty() || step.front() <= 0 ? 2 : step.front()},
+                                {"rtt", std::move(rtt)},
+                                {"lost", std::move(lost)}};
+    }
+    return links;
+}
+
+// SEATS for the Players view: the host's controllers and the console's profiles as records (control/seat_list.hpp).
+json seats_json(const std::vector<std::string> &lines) {
+    const Seats seated = seats(lines);
+    return {{"pads", seated.pads}, {"profiles", seated.profiles}};
+}
+
+json streams_json(const std::vector<std::string> &lines, const std::map<std::string, json> &links, HealthTracker &tracker) {
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     // Where the encoder keeps its own rate (10.x), what a stream asked for says nothing about what it sends.
     const std::uint32_t firmware = kernel_get_fw_version();
@@ -430,6 +464,8 @@ json streams_json(const std::vector<std::string> &lines, HealthTracker &tracker)
         stream["health"] = health.line.empty() ? json(nullptr)
                                                : json{{"lossy", health.lossy}, {"over", health.over}, {"line", health.line},
                                                       {"details", health.details}};
+        const auto link = links.find(field("uuid"));
+        stream["link"] = link == links.end() ? json(nullptr) : link->second;
         list.push_back(std::move(stream));
     }
     tracker.keep_only(keys);
@@ -696,7 +732,9 @@ void routes(Server &server, State &state, ControlServer &control, const std::sha
                                  {"trusted", uuid_list("web_trusted.txt")},
                                  {"risk_ack", uuid_list("web_risk_ack.txt")},
                                  {"menus", menus},
-                                 {"streams", streams_json(ok_lines(control.handle("STREAMS", Caller::web)), state.stream_health)},
+                                 {"streams", streams_json(ok_lines(control.handle("STREAMS", Caller::web)),
+                                                          links_json(ok_lines(control.handle("LINKS", Caller::web))), state.stream_health)},
+                                 {"seats", seats_json(ok_lines(control.handle("SEATS", Caller::web)))},
                                  {"history", records(ok_lines(control.handle("HISTORY", Caller::web)), stream_record)},
                                  {"upnp", upnp_json()}});
     });
@@ -853,6 +891,22 @@ void routes(Server &server, State &state, ControlServer &control, const std::sha
         const std::string uuid = text_field(body, "uuid");
         if (!word(uuid, 64)) return send_error(response, SimpleWeb::StatusCode::client_error_bad_request, "no device");
         send_answer(response, control.handle("ENDSTREAM " + uuid, ControlServer::Caller::web));
+    });
+    // {"uuid": ...}: takes that device's controllers off the console while its stream goes on (Players, "Release controller").
+    post("^/api/streams/release-pads$", [&control](const Response &response, const json &body) {
+        const std::string uuid = text_field(body, "uuid");
+        if (!word(uuid, 64)) return send_error(response, SimpleWeb::StatusCode::client_error_bad_request, "no device");
+        // {"ok": true, "released": n, "refused": m}: refused are controllers the console didn't remove, still on it. An
+        // answer without the counts (none on the console, none removed) is the error it says.
+        const std::string answer = control.handle("RELEASEPADS " + uuid, ControlServer::Caller::web);
+        if (!answer.starts_with("OK ")) return send_answer(response, answer);
+        const Record counts = fields(std::string_view(answer).substr(3), {});
+        const auto count = [&counts](const char *key) {
+            const auto it = counts.find(key);
+            const std::vector<int> value = it == counts.end() ? std::vector<int>() : number_list(it->second, 1);
+            return value.empty() || value.front() < 0 ? 0 : value.front();
+        };
+        send_json(response, json{{"ok", true}, {"released", count("released")}, {"refused", count("refused")}, {"message", answer.substr(3)}});
     });
 
     // Settings: the app's list in the app's groups; the Experimental firmware switches are shown, not changed (save_settings

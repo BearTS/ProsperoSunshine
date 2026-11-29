@@ -2,16 +2,22 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The web page without a console: serves src/web/page and stands in for the host's API with made-up data, to look at a
 change to the page in a browser on the PC. Signed in from the start; what the page posts is answered with ok and
-changes nothing. The shapes follow src/web/web_server.cpp: the lists are the control socket's lines turned into
+changes nothing, except releasing a stream's controllers and ending a stream (below). The shapes follow src/web/web_server.cpp: the lists are the control socket's lines turned into
 records (src/web/web_lines.hpp), so their values are strings.
 
 Usage: python3 tools/web_mock.py [port] [state]     then open http://127.0.0.1:<port>/ (default 8790)
-state: busy (default; a stream in trouble, a device asking to pair, a full history), quiet (nothing runs, a short
-history) or empty (a fresh host: no device, no history).
+state: busy (default; four streams, one over the internet and in trouble, a forgotten controller, a device asking to
+pair, a full history), quiet (one healthy stream, a short history), empty (a fresh host: no device, no history) or old
+(busy as a host without seats and link sends it).
+
+The Players tab's data moves with real time: secs, idle and sign_out_in count, the ping series get a new value every 2 s.
+"Release controller" takes the device's controllers off for 20 s (a device that can choose freely is then asked who uses
+it for 6 s); "End stream" takes the stream away for 60 s.
 """
 import http.server
 import json
 import os
+import random
 import sys
 import time
 
@@ -19,7 +25,15 @@ PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "we
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8790
 STATE = sys.argv[2] if len(sys.argv) > 2 else "busy"
 NOW = int(time.time())
-TV, DECK, PHONE = (f"{n:08X}-0000-4000-8000-00000000000{n}" for n in (1, 2, 3))
+START = time.time()
+TV, DECK, PHONE, PC, TABLET = (f"{n:08X}-0000-4000-8000-00000000000{n}" for n in (1, 2, 3, 4, 5))
+USER1, SECOND, WEEKEND, COUCH, GUEST1, GUEST2, GUEST3 = (f"1000000{n}" for n in range(1, 8))
+USERS = [{"id": USER1, "name": "User1"}, {"id": SECOND, "name": "Second player"}, {"id": WEEKEND, "name": "Weekend guest"},
+         {"id": COUCH, "name": "Couch player"}, {"id": GUEST1, "name": "Guest 1"}, {"id": GUEST2, "name": "Guest 2"},
+         {"id": GUEST3, "name": "Guest 3"}]
+RELEASED = {}  # device uuid -> when "Release controller" was posted
+ENDED = {}     # device uuid -> when "End stream" was posted
+REFUSED_ONCE = set()  # devices whose left-behind controller the mock's console already refused to remove once
 
 
 def fields(line, last):
@@ -55,38 +69,198 @@ HISTORY = [  # newest first, as HISTORY gives them
     history_line(200000, 62, "H.264", 0, "-", 0, "-", "-", 0, 0, 0, TV, "Living room TV"),
     history_line(None, 300, "HEVC", 0, "2560x1440@60", 20000, 15200, 12, 14, 37, 0, DECK, "Steam Deck"),
 ]
-STREAM = (f"uuid={TV} address=192.0.2.10 codec=HEVC hdr=1 mode=3840x2160@60 kbps=40000 secs=754 pads=1 role=capture "
-          "channel=0 sent_kbps=61200 rtt_ms=3 recoveries=131 name=Living room TV")
-DEVICES = [
-    {"uuid": TV, "streaming": "1" if STATE == "busy" else "0", "mode": "3840x2160@60", "name": "Living room TV",
-     "profiles": None, "follow_size": None},
-    {"uuid": DECK, "streaming": "0", "mode": "1280x800@60", "name": "Steam Deck", "profiles": "free", "follow_size": True},
-    {"uuid": PHONE, "streaming": "0", "mode": "", "name": "Phone", "profiles": "none", "follow_size": None},
-]
+BUSY = STATE in ("busy", "old")
+QUIET = STATE == "quiet"
+# name, address, codec, hdr, mode, kbps, sent_kbps, secs at the start, role, channel, recoveries, internet, ping series
+# (seed, base ms, spread ms, share of spikes, share of steps with lost frames, share of unknown steps)
+STREAMS = {
+    PC: ("Living room PC", "192.0.2.10", "HEVC", 1, "3840x2160@60", 40000, 38900, 7300, "capture", 0, 2, False,
+         (1, 3, 3, 0, 0, 0)),
+    PHONE: ("Phone", "203.0.113.7", "H.264", 0, "1280x720@60", 10000, 9400, 640, "joined", 1, 37, True,
+            (2, 40, 50, 0.05, 0.1, 0.02)),
+    TABLET: ("Tablet", "192.0.2.31", "H.264", 0, "1280x720@30", 5000, 4700, 48, "joined", 2, 1, False,
+             (3, 6, 6, 0, 0, 0)),
+    DECK: ("Steam Deck", "192.0.2.23", "HEVC", 0, "1280x800@60", 15000, 14200, 210, "joined", 3, 1, False,
+           (4, 2, 5, 0, 0.01, 0)),
+}
+PHONE_HEALTH = {
+    "lossy": True, "over": False,
+    "line": "Many lost frames: the device keeps asking for a new picture, so the host keeps sending keyframes. "
+            "A lower resolution or bitrate helps.",
+    "details": "The device asked for a new picture 9 times in the last 30 s (in 6 of 14 checks)."}
+
+
+def elapsed():
+    return int(time.time() - START)
+
+
+def ended(uuid):
+    return time.time() - ENDED.get(uuid, -1e9) < 60
+
+
+def live_streams():
+    if BUSY:
+        return [u for u in (PC, PHONE, TABLET, DECK) if not ended(u)]
+    return [PC] if QUIET and not ended(PC) else []
+
+
+def series(seed, base, spread, spike, lossy, unknown, age, internet):
+    """The link of a stream: one value per 2 s, the newest last, at most 150; the same step gives the same value."""
+    now_step = int(time.time()) // 2
+    count = min(150, max(0, age // 2))
+    rtt, lost = [], []
+    for k in range(now_step - count + 1, now_step + 1):
+        r = random.Random(seed * 1_000_003 + k)
+        if r.random() < unknown or (unknown and k % 140 in (60, 61, 62)):
+            rtt.append(None)
+        elif r.random() < spike:
+            rtt.append(int(r.uniform(180, 260)))
+        else:
+            rtt.append(int(base + r.random() * spread))
+        lost.append(r.choice((1, 1, 2, 3)) if r.random() < lossy else 0)
+    return {"internet": internet, "step": 2, "rtt": rtt, "lost": lost}
+
+
+def stream(uuid):
+    name, address, codec, hdr, mode, kbps, sent, secs, role, channel, asks, internet, ping = STREAMS[uuid]
+    secs += elapsed()
+    link = series(*ping, secs, internet)
+    known = [v for v in link["rtt"] if v is not None]
+    # A released controller still counts: the host's count stays as it was.
+    pads = sum(1 for p in pads_now() if p["uuid"] == uuid and p["state"] in ("on", "announced", "released"))
+    record = {"uuid": uuid, "address": address, "codec": codec, "hdr": str(hdr), "mode": mode, "kbps": str(kbps),
+              "secs": str(secs), "pads": str(pads), "role": role, "channel": str(channel), "sent_kbps": str(sent),
+              "rtt_ms": str(known[-1]) if known else "-", "recoveries": str(asks + elapsed() // 40), "name": name,
+              "health": PHONE_HEALTH if uuid == PHONE and BUSY else None}
+    if STATE != "old":
+        record["link"] = link
+    return record
+
+
+def pad(nr, uuid, state, role, seat, plays_as, idle, streaming="1", problem="-"):
+    bus = (plays_as if plays_as != "-" else "none") if state == "on" else "-"
+    return {"nr": str(nr), "uuid": uuid, "state": state, "role": role, "seat": seat, "bus": bus, "as": plays_as,
+            "idle": idle, "streaming": streaming, "waits": "0", "problem": problem}
+
+
+def live_pad(nr, uuid, role, seat, plays_as, idle, free):
+    """A stream's controller, which "Release controller" takes off for 20 s; a device that can choose freely is then
+    asked who uses it for 6 s. As on the host: released, it keeps no seat, is a guest, the console says nothing about it
+    and its idle time goes on counting from its last input; back on, a device that can choose freely comes back without a
+    seat and its role as before, one with its own profile comes back seated in it."""
+    released = RELEASED.get(uuid)
+    if released is not None:
+        at, idle_then = released
+        since = time.time() - at
+        if since < 20:
+            return pad(nr, uuid, "released", "guest", "-", "-", str(int(idle_then + since)))
+        if free and since < 26:
+            return pad(nr, uuid, "on", role, "-", "-", str(int(since - 20)))
+        idle = since - 20
+    return pad(nr, uuid, "on", role, seat, plays_as, str(int(idle)))
+
+
+def pads_now():
+    e = elapsed()
+    pads = []
+    if BUSY:
+        if not ended(PC):  # the forgotten stream: nobody pressed anything for two hours
+            pads.append(live_pad(0, PC, "host", "-", USER1, 7200 + e, True))
+        if not ended(PHONE):
+            pads.append(live_pad(1, PHONE, "guest", SECOND, SECOND, e % 11, False))
+        if not ended(DECK):
+            pads.append(pad(2, DECK, "announced", "guest", "-", "-", "-"))
+        if TV not in RELEASED:  # left on the console after its device stopped streaming
+            pads.append(pad(3, TV, "on", "guest", WEEKEND, WEEKEND, str(3100 + e), streaming="0", problem="kept"))
+        else:  # released, and with no stream nothing brings it back
+            pads.append(pad(3, TV, "released", "guest", "-", "-", str(3100 + e), streaming="0"))
+    elif QUIET and not ended(PC):
+        pads.append(live_pad(0, PC, "host", USER1, USER1, e % 7, False))
+    return pads
+
+
+def profile(uid, signed, front="0", host="-", sign_out_in="-"):
+    return {"id": uid, "signed_in": signed, "front": front, "host": host, "sign_out_in": sign_out_in}
+
+
+def profiles_now():
+    e = elapsed()
+    signed_in = {USER1: profile(USER1, "1", front="1")}
+    if BUSY:
+        phone_gone = [t for t in (RELEASED.get(PHONE, (None,))[0], ENDED.get(PHONE)) if t is not None]
+        held = any(p["uuid"] == PHONE and p["state"] == "on" for p in pads_now())
+        countdown = "-" if held or not phone_gone else str(max(0, 45 - int(time.time() - max(phone_gone))))
+        signed_in[SECOND] = profile(SECOND, "1", host="signed", sign_out_in=countdown)
+        signed_in[WEEKEND] = profile(WEEKEND, "1", host="kept")
+        signed_in[COUCH] = profile(COUCH, "1")
+        if e % 90 <= 45:  # a stream that ended lately: the host signs its profile out after 45 s
+            signed_in[GUEST3] = profile(GUEST3, "1", host="signed", sign_out_in=str(45 - e % 90))
+    elif QUIET:
+        signed_in[COUCH] = profile(COUCH, "1")
+    return [signed_in.get(u["id"]) or profile(u["id"], "0") for u in USERS]
+
+
+def devices_now():
+    if STATE == "empty":
+        return []
+    live = set(live_streams())
+    return [
+        {"uuid": PC, "streaming": "1" if PC in live else "0", "mode": "3840x2160@60", "name": "Living room PC",
+         "profiles": USER1 if QUIET else "free", "follow_size": None},
+        {"uuid": PHONE, "streaming": "1" if PHONE in live else "0", "mode": "1280x720@60", "name": "Phone",
+         "profiles": SECOND, "follow_size": None},
+        {"uuid": TABLET, "streaming": "1" if TABLET in live else "0", "mode": "1280x720@30", "name": "Tablet",
+         "profiles": "none", "follow_size": None},
+        {"uuid": DECK, "streaming": "1" if DECK in live else "0", "mode": "1280x800@60", "name": "Steam Deck",
+         "profiles": "free", "follow_size": True},
+        {"uuid": TV, "streaming": "0", "mode": "3840x2160@60", "name": "Living room TV", "profiles": WEEKEND,
+         "follow_size": None},
+    ]
 
 
 def overview():
-    busy, empty = STATE == "busy", STATE == "empty"
-    stream = dict(fields(STREAM, "name"), health={
-        "lossy": True, "over": True,
-        "line": "Many lost frames: the device keeps asking for a new picture, so the host keeps sending keyframes. "
-                "A lower resolution or bitrate helps. The host also sends far more video than was asked for.",
-        "details": "The device asked for a new picture 9 times in the last 30 s (in 6 of 14 checks). The host sent "
-                   "61200 kbit/s on average over the last 12 s; the stream asked for 40000 kbit/s."})
-    return {
+    empty = STATE == "empty"
+    streams = [stream(u) for u in live_streams()]
+    record = {
         "host": {"version": "0.0.0", "commit": "mock", "firmware": "13.00", "name": "PS5", "port": 47989,
                  "settings_pending": False, "follow_size_default": False},
-        "status": {"running": "1" if busy else "0", "app": "PS5 Screen" if busy else "", "pending": "1" if busy else "0",
-                   "lan": "0", "address": "192.0.2.10" if busy else "", "client": "Living room TV" if busy else ""},
-        "pairings": [{"id": "1", "name": "roth", "address": "192.0.2.44"}] if busy else [],
-        "devices": [] if empty else DEVICES,
-        "trusted": [] if empty else [TV],
+        "status": {"running": "1" if streams else "0", "app": "PS5 Screen" if streams else "",
+                   "pending": "1" if BUSY else "0", "lan": "0", "address": "192.0.2.10" if streams else "",
+                   "client": "Living room PC" if streams else ""},
+        "pairings": [{"id": "1", "name": "roth", "address": "192.0.2.44"}] if BUSY else [],
+        "devices": devices_now(),
+        "trusted": [] if empty else [PC],
         "risk_ack": [],
         "menus": None,
-        "streams": [stream] if busy else [],
-        "history": [] if empty else [fields(line, "name") for line in (HISTORY if busy else HISTORY[:2])],
+        "streams": streams,
+        "history": [] if empty else [fields(line, "name") for line in (HISTORY if BUSY else HISTORY[:2])],
         "upnp": {"state": "off", "inner": None, "outer": None},
     }
+    if STATE != "old":
+        record["seats"] = {"pads": pads_now(), "profiles": profiles_now()}
+    return record
+
+
+def release_pads(body):
+    uuid = body.get("uuid", "")
+    on = [p for p in pads_now() if p["uuid"] == uuid and p["state"] == "on"]
+    if not on:
+        return 400, {"error": "no controller of that device is on the console"}
+    # A controller left behind by a stream that ended: the console refuses its removal the first time, so that the page's
+    # way through a refusal can be seen. It stays as it was, and asking again takes it off.
+    if on[0]["problem"] == "kept" and uuid not in REFUSED_ONCE:
+        REFUSED_ONCE.add(uuid)
+        return 400, {"error": f"the console didn't remove {len(on)} controller(s) of that device; still on it, try again"}
+    RELEASED[uuid] = (time.time(), int(on[0]["idle"]) if on[0]["idle"].isdigit() else 0)
+    return 200, {"ok": True, "released": len(on), "refused": 0, "message": f"released={len(on)} refused=0"}
+
+
+def end_stream(body):
+    uuid = body.get("uuid", "")
+    if uuid not in live_streams():
+        return 400, {"error": "this device doesn't stream"}
+    ENDED[uuid] = time.time()
+    return 200, {"ok": True, "message": ""}
 
 
 SETTINGS = {
@@ -146,7 +320,7 @@ def set_keyboard(body):
 ANSWERS = {
     "/api/session": lambda: {"user": "owner", "settings_pending": False},
     "/api/overview": overview,
-    "/api/users": lambda: {"users": [{"id": "10000001", "name": "User1"}, {"id": "10000002", "name": "Second player"}]},
+    "/api/users": lambda: {"users": USERS},
     "/api/apps": lambda: {"apps": [{"id": "PPSA00001", "state": "shown", "name": "A game"},
                                    {"id": "PPSA00002", "state": "hidden", "name": "Another game"}]},
     "/api/settings": lambda: SETTINGS,
@@ -183,9 +357,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(f.read(), TYPES[name.rsplit(".", 1)[1]])
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        if self.path.split("?")[0] == "/api/keyboard/title":
-            set_keyboard(json.loads(body or b"{}"))
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError:
+            body = {}
+        path = self.path.split("?")[0]
+        if path == "/api/keyboard/title":
+            set_keyboard(body if isinstance(body, dict) else {})
+        route = {"/api/streams/release-pads": release_pads, "/api/streams/end": end_stream}.get(path)
+        if route:  # the two that change the mock, so the Players tab can be seen reacting
+            code, answer = route(body if isinstance(body, dict) else {})
+            return self.reply(json.dumps(answer), code=code)
         self.reply(json.dumps({"ok": True, "message": ""}))
 
 

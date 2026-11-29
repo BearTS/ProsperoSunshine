@@ -30,6 +30,7 @@
       </div>
       <div class="tabs" role="tablist" aria-label="Sections">
         <button role="tab" id="tabbutton-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true">Overview</button>
+        <button role="tab" id="tabbutton-players" data-tab="players" aria-controls="tab-players" aria-selected="false" tabindex="-1">Players</button>
         <button role="tab" id="tabbutton-devices" data-tab="devices" aria-controls="tab-devices" aria-selected="false" tabindex="-1">Devices</button>
         <button role="tab" id="tabbutton-apps" data-tab="apps" aria-controls="tab-apps" aria-selected="false" tabindex="-1">Apps</button>
         <button role="tab" id="tabbutton-settings" data-tab="settings" aria-controls="tab-settings" aria-selected="false" tabindex="-1">Settings</button>
@@ -79,6 +80,7 @@
       </div>
       <div class="card">
         <h2>Streams</h2>
+        <p id="players-line" class="players-line" hidden></p>
         <ul id="streams" class="list"></ul>
       </div>
       <div class="card">
@@ -87,6 +89,11 @@
         <ul id="history" class="list"></ul>
         <div class="row"><button id="history-more" type="button" class="ghost" hidden></button></div>
       </div>
+    </section>
+
+    <!-- Filled by renderPlayers (app.js) and patched in place at every poll, so a focused button keeps the focus. -->
+    <section id="tab-players" class="tab" role="tabpanel" aria-labelledby="tabbutton-players" hidden>
+      <div id="players-body" class="players"></div>
     </section>
 
     <section id="tab-devices" class="tab" role="tabpanel" aria-labelledby="tabbutton-devices" hidden>
