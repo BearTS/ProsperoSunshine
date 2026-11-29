@@ -110,6 +110,61 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
 
 ## Neuere Nachweise
 
+### Pads gehen mit ihrem Gerät, Übernahme der Eingabe, gemerktes Quit und der Start eines Spiels (2026-11-29 und 30, 13.00, lokale Builds, nicht veröffentlicht)
+
+Vier Runden auf der Konsole mit 13.00, drei gekoppelte Testclients ohne Fenster (`stream_test`), Home-Bildschirm vorne
+oder die Mario-64-Demo. Builds aus dem Speicher über `host_restart.elf`, danach jeweils wieder das installierte 0.6.10:
+der Kopf von PR 66 vor seinen Korrekturen (`2b7af079`, normal und Debug), sein Kopf danach (`d61d756a`, Debug) und der
+Stand mit den Patches 0050 bis 0052 und der Korrektur für den Start eines Spiels (`68d699a8`, dann `608605e3`, normal und
+Debug).
+
+- **Bs Pad nach Bs Trennung, während A streamt** (`2b7af079`): Mit 0.6.10 blieb es 100,2 s, bis auch As Stream endete; mit
+  dem Zweig ging es nach 0,114 s (normal) und 0,444 s (Debug). Das vom Host angemeldete Profil wurde 45,15 s nach dem Pad
+  abgemeldet. Mit `608605e3` wieder: 0,36 s.
+- **„Release controller“, schnelle Wiederverbindung, Quit neben einem Stream** (`2b7af079` und `608605e3`):
+  `released=1 refused=0`, ein zweiter Aufruf bekam HTTP 400, das Pad kam mit dem nächsten Druck zurück; drei
+  Wiederverbindungen 0,24 bis 0,34 s nach der Trennung gaben je genau ein Pad; Quit von B beendete nur Bs Stream („ending
+  only its stream“), A verlor kein Bild.
+- **Eine Taste, gehalten über eine Wiederverbindung** (`608605e3`; der Client wird mit SIGKILL beendet und ist höchstens
+  0,5 s später wieder da, die alte Sitzung lebt noch): Die Übernahme schrieb jedes Mal genau eine Zeile „Input taken over
+  by a later session of its client: what the session before held is let go“ mit der erwarteten Zählung: 1 Taste auf der
+  gemeinsamen Tastatur, 1 Taste auf der eigenen Tastatur eines Geräts mit eigenem Profil, 0 für das Tastatur-Pad, und
+  nur die eigene Taste, während ein zweites Gerät eine andere hielt. Gesehen wurde das Loslassen auf der gemeinsamen
+  Tastatur: Ein gehaltener Pfeil nach rechts lief den Fokus des Home-Bildschirms in 1,3 s bis ans Ende der Reihe; über
+  die Übernahme hinweg bewegte er ihn um genau eine Kachel, auf beiden Varianten. `d61d756a` ließ dort ebenfalls los.
+  **Nicht gesehen:** ob `d61d756a` eine Taste auf der eigenen Tastatur eines Geräts unten lässt (dafür ist Patch 0050
+  gedacht). Die Tastatur im zweiten Profil bewegt den Home-Bildschirm des ersten nicht, und die Demo zeigt keine Reaktion
+  auf einen Pfeil; im Log blieb dort die eigene Tastatur ohne Rücksetzen 15 s angemeldet, bis das Pad ging. Nach einer
+  sauberen Trennung kommt keine Übernahme: Die Eingabe des Geräts ist dann schon weg.
+- **Quit, während der Start eines anderen Geräts wartet** (A streamt die Demo, B schickt nur `/resume`, A beendet mit
+  `/cancel`; `close_game_on_quit = 1`): Mit `608605e3` endete sofort nur As Stream, und 10,0 s nach Bs `/resume` kam „A Quit
+  that waited for another device's launch acts now“, die Demo schloss (2,3 bis 2,7 s), auf beiden Varianten. Kam B
+  innerhalb der 10 s, hieß es „is forgotten: a stream came“, und die Demo blieb nach Bs Stream offen, wie nach jedem
+  Stream, der nur endet. Mit `d61d756a` blieb die Demo nach dem abgelaufenen Start offen. Danach antworteten Host und
+  Webseite, ein neuer Stream startete.
+- **Ein Stream, dessen `/launch` die Demo startet** (H.264 1080p60, Demo vorher geschlossen): Die 3 s ohne Modus aus der
+  Runde zu 0.6.10 kamen nicht wieder; der Modus war jedes Mal nach höchstens 40 ms da, und 0.6.10 startete 2 von 2. Dafür
+  lehnte der Dienst `Start` ab (`0x81950008`, etwa eine halbe Sekunde nach `Started PPSA99310`): mit `68d699a8` bei 1 von
+  6 Starts (5 mit H.264, 1 mit HEVC 4K60) und mit `d61d756a` bei 2 von 2, der Stream endete jeweils am Start mit 0 Bildern. Mit `608605e3` bei 4 von 12
+  Starts (8 in einer Reihe, 3 in den Läufen zum Quit, 1 von einem Gerät mit eigenem Profil; 11 mit der normalen Variante, 1 mit
+  Debug); jeder davon öffnete
+  nach einem neuen Versuch (0,34 und 0,37 s später, wo gemessen) und lieferte Bild, 12 von 12 ohne fehlendes Bild, in
+  der Reihe das erste Bild 0,7 bis 1,05 s nach dem Start des Spiels. Ein Start mit HEVC 4K60 fiel wie vorgesehen auf
+  1080p zurück (die Demo stellt 120 Hz ein). Das längere Warten auf den Modus hat damit nur seine Unit-Tests.
+- **Webseite:** `/icon.png` kommt mit `Cache-Control: private, max-age=3600` und den 13566 Bytes der Datei im Baum, auch
+  ohne Anmeldung; `/icon0.png` gibt 404; Seite, Skript und Stil weiter `no-store`.
+- **Streams, Home-Bildschirm, 30 s** (`68d699a8` normal, `608605e3` Debug): H.264 1080p60 1794 und 1794 Bilder, HEVC
+  1080p60 1792 und 1790, je 0 fehlend; Selbsttest der Debug-Variante `capture=opens`, `problems=0`.
+- **Stopps:** 10, 3, 5 und 8 in den vier Runden, über alle Stände und 0.6.10, jeder mit `exit_value=0`, ohne
+  `App Crash`, ohne Coredump, ohne `haptic_blocked`.
+- **Der Besitzer** streamte zwischen zwei Runden neunmal mit `68d699a8` (HEVC 4K60 und 1080p60, 6 bis 394 s):
+  je `missing_frames=0` im Stream-Verlauf.
+
+Nicht gemessen: die beiden Wettläufe selbst (ein Start, der zwischen Herausnehmen und Abrechnen seinen Halt verliert;
+ein Paket der neuen Sitzung vor der Übernahme), ein verworfener Start, der die letzten Stream-Ports hält (Patch 0052),
+ein gelungener Profilwechsel eines Controllers (nur zwei Profile, eines davon vorne), eine Maustaste an der gemeinsamen
+Maus (sie ging an das Tastatur-Pad), `UNPAIR` mit einem gewährten Start, die Frage der Konsole bei freier Profilwahl.
+
 ### Pads gehen mit ihrem Gerät, „Release controller“ und „Players“ (2026-11-28 und 29, 10.20, Debug-Builds des Zweigs, nicht veröffentlicht)
 
 PS5 Pro mit 10.20, nicht die Konsole der anderen Einträge. Zwei Testclients ohne Fenster: A (`stream_test`, ohne

@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-Tried on a PS5 Pro with 10.20 and two test clients on "PS5 Screen" (`STATUS.md`): a device leaving while another
-streams, **Release controller**, a reconnect right after leaving, Quit beside another stream, what the Players tab is
-fed, and a controller at the console next to a stream's in the same profile, with a game in front. Not tried yet: the
-console's question for a device that can choose its profile freely, a console that refuses to remove a controller,
-removing a device with a launch on its way, 13.00.
+Tried on a PS5 Pro with 10.20 and on a PS5 with 13.00, with test clients on "PS5 Screen" and a demo title
+(`STATUS.md`): a device leaving while another streams, **Release controller**, a reconnect right after leaving, Quit
+beside another stream, a key held across a reconnect, Quit beside a launch that never comes, a stream that starts a
+game, what the Players tab is fed, and a controller at the console next to a stream's in the same profile, with a game
+in front. Not tried yet: the console's question for a device that can choose its profile freely, a console that refuses
+to remove a controller, removing a device with a launch on its way.
 
 ### Added
 
@@ -20,10 +21,30 @@ removing a device with a launch on its way, 13.00.
   controller off the console while its stream goes on (it comes back at the next new button press), for a stream nobody
   plays on whose controller keeps a profile. The host can't see controllers at the console, so a profile without a
   stream's controller shows as signed in at the console, no more. On the control socket: `SEATS`, `LINKS` and
-  `RELEASEPADS <uuid>`.
+  `RELEASEPADS <uuid>`. Thanks to the contributor of PR 66, who also found and fixed the controllers that stayed (under
+  "Fixed").
+- The web page shows the app's icon, on the sign-in page too (a 96 px copy the browser may keep for an hour). Thanks to
+  the contributor of PR 65.
+- **What is verified** in the README: which firmware versions and which Moonlight clients have run, and by what kind
+  of evidence (measured here, measured by a contributor, a user's report). `docs/firmware-matrix.md` has the details.
+
+### Changed
+
+- **Rest mode is not supported**, and the README says so. The host still starts its services anew when it finds its
+  ports gone after a wake, but a console that rests with a stream or a game open can come back with a host that needs a
+  restart, and that is not tested any further. End the stream before the console rests.
+- IPv6, forward error correction for streams over the internet and reference frame invalidation stay experimental.
 
 ### Fixed
 
+- **A stream that started a game could end at its start.** While a game comes up, the console's video output changes
+  its mode and the capture service may refuse the host for a moment. A new stream had one try: with 0.6.9 and 0.6.10 a
+  stream whose launch started a game failed four times of four in one session (the output had no mode for about 3 s),
+  and in a later session, where the output's mode was back within 40 ms, one of six still failed because the service
+  refused the capture's start half a second after the game's. A new stream now waits up to 5 s for the output's mode,
+  and its open is tried again when the start is refused that way, inside the 10 s Moonlight gives the first picture.
+  Measured on 13.00: twelve launches of twelve streamed, four of them after one such retry. The long gap without a
+  mode did not come back in those sessions, so the longer wait for it has only its unit tests behind it.
 - **A device that had left kept its controller on the console while another device streamed.** While one device
   streamed, a second device that connected and then only disconnected (Moonlight closed, the network gone) left its
   virtual controller on the console until the first device's stream ended as well: Sunshine keeps a client's controllers
@@ -74,7 +95,9 @@ removing a device with a launch on its way, 13.00.
     under it. Quit now decides once, on what is there after the quitting device's own streams are gone. If all that
     kept the game was another device's launch and that device never comes, the Quit acts once its launch times out: the
     stream app ends and, with **Quit closes game** on, the game closes as the Quit alone would have closed it (Sunshine
-    patch 0051).
+    patch 0051). The Quit is forgotten once that device's stream is on its way, also when that stream then fails to start:
+    the game stays open then, as after any stream that only ends. Such a late Quit doesn't put the display settings
+    back.
   - A stream that was ended in the instant it came up could be miscounted, after which the host no longer noticed the
     last stream ending.
 - **A device you removed could still start one more stream.** A launch it had been granted just before, waiting for its

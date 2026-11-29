@@ -78,8 +78,9 @@ nur ein erfolgreicher Build.
     Host einen echten Controller an der Konsole erkennt, was ein Stream-Pad mit zwei DualSense an der Konsole macht, und ein
     echter Controller, der über die Benutzerauswahl der Konsole dazukommt. Danach, falls noch nötig, ein Schalter „Guests can
     only play“.
-    - **Wer hält welches Profil (nicht veröffentlicht; auf 10.20 gemessen ist, was in `STATUS.md` unter „Pads gehen mit
-      ihrem Gerät“ steht, alles Übrige hier nicht):** Die Pads eines Geräts gehen jetzt mit
+    - **Wer hält welches Profil (nicht veröffentlicht; gemessen ist, was in `STATUS.md` unter „Pads gehen mit ihrem
+      Gerät“ steht, auf 10.20 und auf 13.00, alles Übrige hier nicht; offen ist dort, ob ohne Patch 0050 eine Taste auf der
+      eigenen Tastatur eines Geräts über die Übernahme unten bleibt):** Die Pads eines Geräts gehen jetzt mit
       seiner letzten Sitzung, auch wenn ein anderes Gerät weiter streamt (Sunshine-Patches 0045 bis 0052: Ende von
       Sitzungen außerhalb der Slot-Sperre, Eingaben nur von der Sitzung, der die Eingabe gehört, und was die alte Sitzung
       hielt, wird bei der Übernahme losgelassen, ein Start auf dem Weg zur Sitzung hält die App und lässt nur seinen
@@ -198,10 +199,12 @@ nur ein erfolgreicher Build.
     startete 2 von 2 Versuchen; die Lücke war 20 bis 40 ms, das längere Warten wurde also nicht gebraucht und ist damit
     nicht belegt. Dafür scheiterte einer von sechs Starts des neuen Stands anders: Modus da, `OpenVideo` einmal
     abgelehnt und 40 ms später angenommen, dann `Start rc=0x81950008` (Ressource nicht aktiv), 0,55 s nach
-    `Started PPSA99310`, und der Stream endete am Start. **Dazu umgesetzt, auf der Konsole noch nicht gemessen:** Ein
-    neuer Stream versucht die ganze Öffnung nach genau dieser Ablehnung erneut, bis zu achtmal im Abstand von 250 ms und
-    nur, solange vom Budget noch 1,5 s bleiben; gezählt wird sie gegen keinen Schalter. Eine Wiederöffnung behält ihre
-    Schleife. Offen: dieselbe Ablehnung in der Wiederöffnung eines laufenden Streams zählt weiter gegen Schalter und
+    `Started PPSA99310`, und der Stream endete am Start. **Dazu umgesetzt und gemessen** (`STATUS.md`, „… und der Start
+    eines Spiels“): Ein neuer Stream versucht die ganze Öffnung nach genau dieser Ablehnung erneut, bis zu achtmal im
+    Abstand von 250 ms und nur, solange vom Budget noch 1,5 s bleiben; gezählt wird sie gegen keinen Schalter. 12 von 12
+    Starts lieferten Bild, 4 davon nach je einem neuen Versuch. Eine Wiederöffnung behält ihre Schleife. Offen: woher die Ablehnung kommt. Auf
+    Ständen mit PR 66 kam sie bei 7 von 20 Starts, auf 0.6.10 bei 0 von 2; zwei Starts trennen „schon da“ nicht von „kam
+    mit dem Ablauf des Starts aus PR 66“, dazu einige Starts mehr auf 0.6.10. Offen auch: dieselbe Ablehnung in der Wiederöffnung eines laufenden Streams zählt weiter gegen Schalter und
     Rate (nur die bei `OpenVideo` ist dort ausgenommen). Aus dem Review, gelesen: Beendet der Client den
     Stream in dieser Wartezeit, wartet das Ende der Sitzung sie ab (bis zu 5 s statt 1 s), und eine Wiederöffnung des
     anderen Aufnahmeplatzes wartet so lange hinter ihr; beides trifft nur, während ein gestartetes Spiel die Ausgabe
@@ -224,8 +227,8 @@ Stand der vier Punkte am 29. November 2026:
 - **Neuinstallation ohne Vorwissen:** erfüllt nach dem Bericht des Besitzers: Mehrere Nutzer haben den Host ohne Hilfe aus
   dem Store installiert und gestreamt.
 
-Davor kommen noch zwei Dinge: die Pads, die mit ihrem Gerät gehen (Punkt 13, PR 66), und der Stream, dessen `/launch` ein
-Spiel startet (Punkt 23). Nicht Teil der Zusage und weiter experimentell: IPv6, die Fehlerkorrektur über das Internet und
+Die zwei Dinge davor sind auf 13.00 gemessen (`STATUS.md`, 30. November 2026) und noch nicht veröffentlicht: die Pads,
+die mit ihrem Gerät gehen (Punkt 13, PR 66), und der Stream, dessen `/launch` ein Spiel startet (Punkt 23). Nicht Teil der Zusage und weiter experimentell: IPv6, die Fehlerkorrektur über das Internet und
 der Verlust ohne Keyframe (Punkte 20 bis 22).
 
 Erledigt seit 0.1.0: 60 fps, Moonlight-Discovery per mDNS, HEVC, HDR, 1440p und 4K, Modi unter 1080p, Rumble, Lichtleiste
