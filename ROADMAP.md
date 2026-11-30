@@ -78,7 +78,7 @@ nur ein erfolgreicher Build.
     Host einen echten Controller an der Konsole erkennt, was ein Stream-Pad mit zwei DualSense an der Konsole macht, und ein
     echter Controller, der über die Benutzerauswahl der Konsole dazukommt. Danach, falls noch nötig, ein Schalter „Guests can
     only play“.
-    - **Wer hält welches Profil (nicht veröffentlicht; gemessen ist, was in `STATUS.md` unter „Pads gehen mit ihrem
+    - **Wer hält welches Profil (seit 0.7.0; gemessen ist, was in `STATUS.md` unter „Pads gehen mit ihrem
       Gerät“ steht, auf 10.20 und auf 13.00, alles Übrige hier nicht; offen ist dort, ob ohne Patch 0050 eine Taste auf der
       eigenen Tastatur eines Geräts über die Übernahme unten bleibt):** Die Pads eines Geräts gehen jetzt mit
       seiner letzten Sitzung, auch wenn ein anderes Gerät weiter streamt (Sunshine-Patches 0045 bis 0052: Ende von
@@ -229,7 +229,7 @@ Stand der vier Punkte am 29. November 2026:
 - **Neuinstallation ohne Vorwissen:** erfüllt nach dem Bericht des Besitzers: Mehrere Nutzer haben den Host ohne Hilfe aus
   dem Store installiert und gestreamt.
 
-Die zwei Dinge davor sind auf 13.00 gemessen (`STATUS.md`, 30. November 2026) und noch nicht veröffentlicht: die Pads,
+Die zwei Dinge davor sind auf 13.00 gemessen (`STATUS.md`, 30. November 2026) und mit 0.7.0 veröffentlicht: die Pads,
 die mit ihrem Gerät gehen (Punkt 13, PR 66), und der Stream, dessen `/launch` ein Spiel startet (Punkt 23). Nicht Teil der Zusage und weiter experimentell: IPv6, die Fehlerkorrektur über das Internet und
 der Verlust ohne Keyframe (Punkte 20 bis 22).
 

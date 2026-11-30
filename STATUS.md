@@ -1,6 +1,6 @@
 # Arbeitsstand
 
-Stand: 28. November 2026, Release 0.6.10 (Tastaturprofile je Spiel auf der Webseite, Stopp und Accept der Server wechseln sich ab, die App erreicht ihre Dateien auch über den Host; aus 0.6.9: Spiele auf der M.2-SSD in der App-Liste). Hier steht nur, was live geprüft ist, mit dem Messweg. Was ausgeliefert ist:
+Stand: 30. November 2026, Release 0.7.0 (die Pads eines Geräts gehen mit seiner letzten Sitzung, Reiter „Players“ und „Release controller“ auf der Webseite, ein Stream, der ein Spiel startet, versucht die Aufnahme erneut; aus 0.6.10: Tastaturprofile je Spiel auf der Webseite, Stopp und Accept der Server wechseln sich ab, die App erreicht ihre Dateien auch über den Host). Hier steht nur, was live geprüft ist, mit dem Messweg. Was ausgeliefert ist:
 `CHANGELOG.md`. Plan und Reihenfolge: `ROADMAP.md`. Architektur: `docs/adr/001-sunshine-port.md`.
 
 Die älteren Einträge (bis 4. November 2026) und die ersten Nachweise nach Roadmap stehen unverändert und mit denselben
@@ -109,6 +109,28 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
     (ab etwa 70 ms hin und zurück fehlen mehr als 7 Bilder, dann kommt ein IDR wie bisher).
 
 ## Neuere Nachweise
+
+### Release 0.7.0 auf der Konsole, lokaler Build (2026-11-30, 13.00)
+
+Konsolenrunde mit dem Kandidaten `bf79265d`, normal installiert: App `v01.000.035`, Host-Datei, Kopie im Autoload-Slot
+und ELF der App bytegleich, `Restart host` in der App brachte `host version=0.7.0 commit=bf79265d`, Steuer-Socket nur
+lokal. Der Stand ist der Code der Runden im Eintrag darunter (`608605e3`) mit neuer Versionsnummer.
+
+- **Streams, Home-Bildschirm, 30 s, nur zuschauend:** H.264 1080p60 1796 Bilder, HEVC 1080p60 1793, HEVC 4K60 1783. Je
+  0 fehlend, jedes Bild dekodiert, keine `Error`- oder `Warning`-Zeile, kein `capture lost`.
+- **Webseite des installierten Hosts:** `/icon.png` mit `private, max-age=3600` und den Bytes aus dem Baum, `/app.js`
+  bytegleich mit `no-store`. Während ein Gerät mit Controller streamte, hatte `/api/overview` `seats`, `foreground` und
+  ein `link` je Stream; „Release controller“ gab `released=1 refused=0`, ein zweiter Aufruf HTTP 400.
+- **Ein Gerät geht, ein anderes streamt weiter:** Das Pad ging 0,49 s nach der Trennung; der andere Stream 3595 Bilder,
+  0 fehlend.
+- **Zwei Streams, deren `/launch` die Demo startet:** beide mit Bild (1164 und 1169 Bilder, 0 fehlend), das erste Bild
+  0,91 und 0,84 s nach dem Start des Spiels. `Start` wurde diesmal nicht abgelehnt, der neue Versuch lief in dieser
+  Runde also nicht.
+- **Debug-Variante aus dem Speicher:** `0.7.0-debug commit=bf79265d`, Selbsttest `capture=opens`, `problems=0`; H.264
+  1794 und HEVC 1793 Bilder, 0 fehlend.
+- **Stopps:** 3, jeder mit `exit_value=0`, ohne `App Crash`, ohne Coredump.
+
+Nicht gemessen: die Dateien, die CI aus dem Tag baut (der Eintrag dazu folgt nach dem Release), die Debug-App.
 
 ### Pads gehen mit ihrem Gerät, Übernahme der Eingabe, gemerktes Quit und der Start eines Spiels (2026-11-29 und 30, 13.00, lokale Builds, nicht veröffentlicht)
 
