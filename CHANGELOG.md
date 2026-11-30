@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-11-30)
 
 Tried on a PS5 Pro with 10.20 and on a PS5 with 13.00, with test clients on "PS5 Screen" and a demo title
 (`STATUS.md`): a device leaving while another streams, **Release controller**, a reconnect right after leaving, Quit
