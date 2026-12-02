@@ -401,7 +401,6 @@ void proc_t::resume_left_game() {
 // Ctrl+Alt+Shift+E, so turning the setting on is the consent. Only the device whose launch started the game, or one trusted
 // with every app, closes it (quit_policy.hpp): client_cert is the certificate of the device that sent the /cancel (patch 0028).
 void close_game_on_quit(const std::string &client_cert) {
-    if (profile_screen_client(client_cert)) return;
     if (!config::ps5.close_game_on_quit) return;
     using std::chrono::duration_cast, std::chrono::milliseconds;
     std::string game, starter;
@@ -570,16 +569,16 @@ int profile_card_id(const ScreenProfiles &profiles, uint32_t user) {
 }
 }  // namespace
 
-// A device that can choose freely, or isn't set yet: its app list is the profiles' cards and nothing else, as a game
-// started from the list would name no profile.
+// A device that can choose freely, or isn't set yet. Its app list has the games and the plain "PS5 Screen" as before, a
+// stream from those playing as the console's user, and a card per profile of the console on top.
 bool profile_screen_client(const std::string &cert) {
     const auto profiles = screen_profiles(cert);
     return profiles && profiles->set.free;
 }
 
 // A device with a list has a card per profile of it in place of the plain "PS5 Screen", as long as one of them has a card
-// (a ticked profile may have been deleted on the console since): it never ends up with neither. One that only watches
-// has no profile to pick and keeps the plain one.
+// (a ticked profile may have been deleted on the console since): it never ends up with neither. One that can choose freely
+// keeps the plain one beside its cards, and one that only watches has no profile to pick.
 bool profile_screen_replaces_generic(const std::string &cert) {
     const auto profiles = screen_profiles(cert);
     return profiles && !profiles->set.free && !profiles->set.users.empty() && !card_users(profiles->set).empty();
@@ -623,9 +622,8 @@ uint32_t profile_screen_user(const std::string &cert, int app_id) {
     return user && profiles && shows_profile(profiles->set, user->id) ? user->id : 0;
 }
 
-int profile_screen_in_front(const std::string &cert, uint32_t user) {
-    char running[16] = {};
-    if (!user || ps_title_running(running) <= 0) return 0;
+// What serverinfo names while a card's stream runs: the card's ID as the device's list has it now.
+int profile_screen_card(const std::string &cert, uint32_t user) {
     const auto profiles = screen_profiles(cert);
     return profiles ? profile_card_id(*profiles, user) : 0;
 }
