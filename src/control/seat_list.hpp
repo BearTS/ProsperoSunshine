@@ -37,6 +37,9 @@ struct ProfileFacts {
     // signed: the host signed it in and signs it out again once no controller of its own sits in it. kept: the host
     // signed it in and left it signed in because it was in front (profile_rules.hpp, HostProfiles).
     enum class Host { none, signed_in, kept } host = Host::none;
+    // The paired device (its uuid) the host holds it for, signed in for it or played as by it last; empty when the host
+    // holds it for none or for a device it doesn't know (profile_rules.hpp, HostProfiles::device_of). Not on the SEATS line.
+    std::string host_for;
     long long sign_out_in = -1;  // seconds until the host looks at signing it out; -1 when it isn't about to
 };
 

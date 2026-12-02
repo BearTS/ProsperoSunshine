@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Which console profiles a paired device may play as, set on the web page (at pairing, or later in Devices). A file of
 // its own like device_modes.txt, <appdata>/device_profiles.txt, one "<uuid> <profiles>" a line, where <profiles> is
-//   free     the device may play as any profile on the console, picked in Moonlight: it can reach every profile's games
-//            and saves (risky)
+//   free     the device may play as any profile on the console, picked in Moonlight, and its first controller plays as
+//            the console's user from a game or the plain "PS5 Screen": it can reach every profile's games and saves (risky)
 //   none     no profile: the device may watch, but none of its controllers plays (0 profiles)
 //   <list>   comma-separated, at least one of: a profile's user id in hex (its /user/home folder), and "guest" (Quick
 //            Play, a one-time guest whose savegames aren't kept)

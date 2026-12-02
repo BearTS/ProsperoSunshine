@@ -39,6 +39,9 @@ int ps_profile_bind_ready(void);
 // Gives the device with this bus id to the profile: a pad by ps_pad_device_id, a keyboard or mouse by its handle with a
 // device type above it (input_kbm_ps5.cpp, seat_kbm_device). 0, or the system's error; -1 while libSceMbus is not up.
 int ps_profile_bind(uint64_t device, uint32_t user);
+// The same, and in *waits how many times it waited a millisecond because the bus didn't know the device yet
+// (MBUS_NO_DEVICE): a firmware whose bus announces a new device later shows up in the log by it.
+int ps_profile_bind_counted(uint64_t device, uint32_t user, int *waits);
 // The profile the bus gives the device with this bus id to, 0 for none (sceMbusGetDeviceInfo_). 0, or <0 while libSceMbus
 // is not up or the system's error.
 int ps_profile_owner(uint64_t device, uint32_t *user);

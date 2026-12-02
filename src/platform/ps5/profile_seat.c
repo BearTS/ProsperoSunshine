@@ -180,16 +180,25 @@ int ps_profile_bind_ready(void)
     return setup() ? 0 : -1;
 }
 
-int ps_profile_bind(uint64_t device, uint32_t user)
+int ps_profile_bind_counted(uint64_t device, uint32_t user, int *waits)
 {
+    if (waits) *waits = 0;
     const mbus_bind_fn bind = setup();
     if (!bind) return -1;
     int rc = MBUS_NO_DEVICE;
     for (int i = 0; i < BIND_TRIES && rc == MBUS_NO_DEVICE; i++) {
-        if (i) usleep(1000);
+        if (i) {
+            usleep(1000);
+            if (waits) *waits = i;
+        }
         rc = bind(device, (int32_t)user);
     }
     return rc;
+}
+
+int ps_profile_bind(uint64_t device, uint32_t user)
+{
+    return ps_profile_bind_counted(device, user, NULL);
 }
 
 // sceMbusGetDeviceInfo_ takes exactly 0x100 bytes and has the device's owner at +0xC8, 0 for none (10.20, 2026-11-06).

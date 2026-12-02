@@ -7,7 +7,9 @@
 //   doesn't, and the host refuses to start it for that device.
 // Without the file the menus aren't chosen and everything goes as before: PS and Create by the host's role or
 // ps_button_all_players (pad_roles.hpp), "PS5 Screen" for every device. So it goes for a device that can choose freely, or
-// whose profiles aren't set: which profile the console seated its controllers in isn't known.
+// whose profiles aren't set, though the host seats its controller itself now (in the profile picked in Moonlight, or as
+// the console's user): such a device is trusted with every profile, the menus' among them, and its host's controller had
+// PS and Create before cards. Menus by profile are for devices with a list.
 // Portable, tested in tests/menu_access_test.cpp.
 #pragma once
 #include "control/device_profiles.hpp"
@@ -97,7 +99,7 @@ inline bool write_menu_profiles(const std::filesystem::path &file, const std::op
 }
 
 // What decides PS and Create for a controller of a device (its profiles, nullopt while not set) that the host seated in
-// `seat` (0 when the console asked who uses it).
+// `seat` (0 for one it didn't seat, added without libSceMbus).
 inline MenuAccess menu_access(const std::optional<MenuProfiles> &menus, const std::optional<ProfileSet> &device, uint32_t seat) {
     if (!menus || !device || device->free) return MenuAccess::by_role;
     return menus->has(seat) ? MenuAccess::allowed : MenuAccess::denied;

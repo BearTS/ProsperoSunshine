@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "input/profile_rules.hpp"
 #include <cassert>
+#include <chrono>
+#include <optional>
+#include <string>
+#include <vector>
 using namespace prospero;
 
 int main() {
@@ -16,6 +20,16 @@ int main() {
     // The console didn't say.
     assert(join_block({false, Answer::unknown, false}) == JoinBlock::unknown);
     assert(join_block({false, Answer::unknown, true}) == JoinBlock::unknown);
+    // Signed in by the host for another device (kept in front, or in its grace): that device's to come back to. Its card
+    // counts it as in use; a device with the profile in its list joins it as before.
+    assert(join_block({false, Answer::yes, true, true}, true) == JoinBlock::signed_in_elsewhere);
+    assert(join_block({false, Answer::yes, true, true}) == JoinBlock::none);
+    assert(join_block({false, Answer::yes, true, false}, true) == JoinBlock::none);
+    // Not signed in any more, or held: as without a card.
+    assert(join_block({false, Answer::no, false, true}, true) == JoinBlock::none);
+    assert(join_block({true, Answer::yes, true, false}, true) == JoinBlock::held);
+    assert(join_block({false, Answer::yes, false, false}, true) == JoinBlock::signed_in_elsewhere);
+    assert(join_block({false, Answer::unknown, true, true}, true) == JoinBlock::unknown);
 
     const auto set = *parse_profiles("1b1d9381,1b1d9382,1b1d9383");
     assert((join_order(set, 0) == std::vector<uint32_t>{0x1b1d9381, 0x1b1d9382, 0x1b1d9383}));
@@ -25,33 +39,93 @@ int main() {
     assert(join_order(*parse_profiles("none"), 0x1b1d9381).empty());
 
     // A profile picked in Moonlight: the stream's first controller plays as it or not at all, for a device with a list
-    // and for one that can choose freely or isn't set yet.
+    // and for one that can choose freely or isn't set yet, whether it holds the host's role or not.
     using Kind = JoinPlan::Kind;
     const auto free = parse_profiles("free");
     for (const auto &any : {free, std::optional<ProfileSet>()}) {
-        const auto first = join_plan(any, 0x1b1d9389, false, 0);
-        assert(first.kind == Kind::card && (first.order == std::vector<uint32_t>{0x1b1d9389}));
-        // A further controller of such a device has no profile: the card named one, and nobody is asked.
-        const auto second = join_plan(any, 0x1b1d9389, true, 0x1b1d9381);
-        assert(second.kind == Kind::list && second.order.empty());
-        // Without a card it watches until one is picked.
-        assert(join_plan(any, 0, false, 0).kind == Kind::pick);
-        assert(join_plan(any, 0, true, 0).kind == Kind::pick);
+        for (const bool host : {true, false}) {
+            const auto first = join_plan(any, 0x1b1d9389, false, 0, 0, host);
+            assert(first.kind == Kind::card && (first.order == std::vector<uint32_t>{0x1b1d9389}));
+            // A further controller of such a device has no profile: the card named one, and nobody is asked. It watches.
+            const auto second = join_plan(any, 0x1b1d9389, true, 0x1b1d9381, 0, host);
+            assert(second.kind == Kind::watch && second.order.empty());
+        }
+        // Without a card (a game, or the plain "PS5 Screen"): the host's controller plays as the console's user, as
+        // before cards, whatever profile it last switched to; every other one only watches, where the console asked
+        // before.
+        assert(join_plan(any, 0, false, 0, 0, true).kind == Kind::console_user);
+        assert(join_plan(any, 0, false, 0x1b1d9381, 0, true).kind == Kind::console_user);
+        assert(join_plan(any, 0, false, 0, 0, false).kind == Kind::watch);
+        assert(join_plan(any, 0, true, 0, 0, false).kind == Kind::watch);
+        // Such a device can't switch: a switched profile from somewhere changes nothing.
+        assert(join_plan(any, 0x1b1d9389, false, 0, 0x1b1d9381, true).kind == Kind::card);
+        assert(join_plan(any, 0, false, 0, 0x1b1d9381, true).kind == Kind::console_user);
     }
     const auto listed = std::optional<ProfileSet>(set);
-    const auto first = join_plan(listed, 0x1b1d9382, false, 0x1b1d9383);
-    assert(first.kind == Kind::card && (first.order == std::vector<uint32_t>{0x1b1d9382}));
-    // A further controller of a device with a list takes the next of its profiles, where it last switched to first.
-    const auto second = join_plan(listed, 0x1b1d9382, true, 0x1b1d9383);
-    assert(second.kind == Kind::list && (second.order == std::vector<uint32_t>{0x1b1d9383, 0x1b1d9381, 0x1b1d9382}));
-    // A game started from the list, or a picked profile the device no longer has: its list, as before.
-    for (const uint32_t picked : {0u, 0x1b1d9389u}) {
-        const auto plan = join_plan(listed, picked, false, 0);
-        assert(plan.kind == Kind::list && (plan.order == std::vector<uint32_t>{0x1b1d9381, 0x1b1d9382, 0x1b1d9383}));
+    for (const bool host : {true, false}) {
+        const auto first = join_plan(listed, 0x1b1d9382, false, 0x1b1d9383, 0, host);
+        assert(first.kind == Kind::card && (first.order == std::vector<uint32_t>{0x1b1d9382}));
+        // A further controller of a device with a list takes the next of its profiles, where it last switched to first.
+        const auto second = join_plan(listed, 0x1b1d9382, true, 0x1b1d9383, 0, host);
+        assert(second.kind == Kind::list && (second.order == std::vector<uint32_t>{0x1b1d9383, 0x1b1d9381, 0x1b1d9382}));
+        // A game started from the list, or a picked profile the device no longer has: its list, as before. The host's
+        // role makes no difference: it never played as the console's user.
+        for (const uint32_t picked : {0u, 0x1b1d9389u}) {
+            const auto plan = join_plan(listed, picked, false, 0, 0, host);
+            assert(plan.kind == Kind::list && (plan.order == std::vector<uint32_t>{0x1b1d9381, 0x1b1d9382, 0x1b1d9383}));
+        }
+        // Its player switched profile in this stream, and the controller is added again (RELEASEPADS, lost): back where
+        // it switched to, then the rest of the list, not the card's profile first.
+        const auto back = join_plan(listed, 0x1b1d9381, false, 0, 0x1b1d9383, host);
+        assert(back.kind == Kind::list && (back.order == std::vector<uint32_t>{0x1b1d9383, 0x1b1d9381, 0x1b1d9382}));
+        // A new stream from the card with nothing switched in it: the card, whatever was switched to in older streams.
+        assert(join_plan(listed, 0x1b1d9381, false, 0x1b1d9383, 0, host).kind == Kind::card);
+        // Switched to a profile the device no longer has: the card again.
+        const auto gone = join_plan(listed, 0x1b1d9381, false, 0, 0x1b1d9389, host);
+        assert(gone.kind == Kind::card && (gone.order == std::vector<uint32_t>{0x1b1d9381}));
     }
-    // A device that only watches has nothing to pick, whatever its stream names.
-    assert(join_plan(parse_profiles("none"), 0x1b1d9381, false, 0).kind == Kind::none);
-    assert(join_plan(parse_profiles("guest"), 0x1b1d9381, false, 0).kind == Kind::none);
+    // A device that only watches has nothing to pick, whatever its stream names or its role.
+    for (const bool host : {true, false}) {
+        assert(join_plan(parse_profiles("none"), 0x1b1d9381, false, 0, 0, host).kind == Kind::none);
+        assert(join_plan(parse_profiles("guest"), 0x1b1d9381, false, 0, 0, host).kind == Kind::none);
+        assert(join_plan(parse_profiles("none"), 0, false, 0, 0x1b1d9381, host).kind == Kind::none);
+    }
+
+    // A device's new stream and a controller its last one left on the console (the handover).
+    {
+        const uint32_t user = 0x1b1d9381, other = 0x1b1d9382;
+        for (const auto &any : {free, std::optional<ProfileSet>()}) {
+            // The same card again, or a card of the profile it sits in: it stays.
+            assert(handover_keeps(any, other, other, user, user));
+            assert(handover_keeps(any, user, other, user, user));
+            // Another card than the last one and than where it sits: it goes, and a press adds it anew.
+            assert(!handover_keeps(any, 0x1b1d9383, other, other, user));
+            // From a card to a game or the plain "PS5 Screen": it stays only as the console's user.
+            assert(!handover_keeps(any, 0, other, other, user));
+            assert(handover_keeps(any, 0, other, user, user));
+            assert(handover_keeps(any, 0, 0, user, user));
+            // One added without libSceMbus sits in no profile of the host's: it stays.
+            assert(handover_keeps(any, 0, 0, 0, user));
+            assert(!handover_keeps(any, other, 0, 0, user));
+        }
+        // A device with a list keeps it in its profile for a game, as before cards.
+        assert(handover_keeps(listed, 0, user, 0x1b1d9383, user));
+        assert(!handover_keeps(listed, 0x1b1d9383, user, other, user));
+        assert(handover_keeps(listed, 0x1b1d9383, user, 0x1b1d9383, user));
+    }
+
+    // Seating right after the add: in time, late, or failed; only a late one is tried once more at once.
+    {
+        using namespace std::chrono_literals;
+        assert(seat_verdict(0, 0us) == SeatVerdict::ok);
+        assert(seat_verdict(0, 1999us) == SeatVerdict::ok);
+        assert(seat_verdict(0, 2ms) == SeatVerdict::late);
+        assert(seat_verdict(0, 30ms) == SeatVerdict::late);
+        assert(seat_verdict(-1, 0us) == SeatVerdict::failed);
+        assert(seat_verdict(static_cast<int>(0x809b0005), 30ms) == SeatVerdict::failed);
+        assert(seat_again(SeatVerdict::late) && !seat_again(SeatVerdict::ok) && !seat_again(SeatVerdict::failed));
+        static_assert(seat_in_time >= 1ms && seat_in_time <= 5ms);
+    }
 
     // Starting a game while nobody is in front: only a device with profiles of its own starts it for one of them.
     assert(launch_sign_in(set, Answer::no) == LaunchSignIn::yes);
@@ -108,37 +182,52 @@ int main() {
 
     // The host's profiles (issue 52): one kept as it was in front can be joined again, but isn't signed out by the host.
     {
+        const std::string a = "device-a", b = "device-b";
         HostProfiles host;
-        host.add(0x1b1d9381);
-        host.add(0x1b1d9382);
-        host.add(0x1b1d9381);
+        host.add(0x1b1d9381, a);
+        host.add(0x1b1d9382, b);
+        host.add(0x1b1d9381, a);
         assert((host.signed_in == std::vector<uint32_t>{0x1b1d9381, 0x1b1d9382}));
         assert(host.knows(0x1b1d9381) && host.signed_in_by_host(0x1b1d9381) && !host.knows(0x1b1d9383));
+        // Each is held for the device it was signed in for.
+        assert(host.device_of(0x1b1d9381) == a && host.device_of(0x1b1d9382) == b && host.device_of(0x1b1d9383).empty());
+        assert(!host.for_other_device(0x1b1d9381, a) && host.for_other_device(0x1b1d9381, b));
+        assert(!host.for_other_device(0x1b1d9383, a));  // not the host's at all: join_block goes by signed_in
+        assert(host.for_other_device(0x1b1d9381, ""));  // a device the host doesn't know isn't the one
         host.keep(0x1b1d9381);
         assert((host.signed_in == std::vector<uint32_t>{0x1b1d9382}));
         assert((host.kept == std::vector<uint32_t>{0x1b1d9381}));
         assert(host.knows(0x1b1d9381) && !host.signed_in_by_host(0x1b1d9381));
-        // Its device comes back: free to join, as a profile the host signed in.
-        assert(join_block({false, Answer::yes, host.knows(0x1b1d9381)}) == JoinBlock::none);
+        // Its device comes back: free to join, as a profile the host signed in, also from its card.
+        assert(join_block({false, Answer::yes, host.knows(0x1b1d9381), host.for_other_device(0x1b1d9381, a)}, true) ==
+               JoinBlock::none);
+        // Another device's card finds it in use; that device's list may join it, as before cards.
+        assert(join_block({false, Answer::yes, host.knows(0x1b1d9381), host.for_other_device(0x1b1d9381, b)}, true) ==
+               JoinBlock::signed_in_elsewhere);
+        assert(join_block({false, Answer::yes, host.knows(0x1b1d9381), host.for_other_device(0x1b1d9381, b)}) == JoinBlock::none);
         // Keeping one the host didn't sign in, or one already kept, changes nothing.
         host.keep(0x1b1d9383);
         host.keep(0x1b1d9381);
         assert((host.kept == std::vector<uint32_t>{0x1b1d9381}) && !host.knows(0x1b1d9383));
-        // A controller sits in it: the host's again, signed out after it leaves.
-        host.seat(0x1b1d9381);
-        assert(host.kept.empty() && host.signed_in_by_host(0x1b1d9381));
-        // Seating one that isn't kept changes nothing.
-        host.seat(0x1b1d9383);
-        assert(!host.knows(0x1b1d9383));
+        // A controller sits in it: the host's again, signed out after it leaves, and held for that controller's device.
+        host.seat(0x1b1d9381, b);
+        assert(host.kept.empty() && host.signed_in_by_host(0x1b1d9381) && host.device_of(0x1b1d9381) == b);
+        assert(host.for_other_device(0x1b1d9381, a));
+        // One signed in by the host that another device's controller joins (from its list) is that device's now.
+        host.seat(0x1b1d9382, a);
+        assert(host.device_of(0x1b1d9382) == a);
+        // Seating one that isn't the host's changes nothing.
+        host.seat(0x1b1d9383, a);
+        assert(!host.knows(0x1b1d9383) && host.device_of(0x1b1d9383).empty());
         // Signed out on the console: forgotten, so someone else signing it in later blocks the device again.
         host.keep(0x1b1d9382);
         host.forget(0x1b1d9382);
-        assert(!host.knows(0x1b1d9382));
+        assert(!host.knows(0x1b1d9382) && host.device_of(0x1b1d9382).empty());
         assert(join_block({false, Answer::yes, host.knows(0x1b1d9382)}) == JoinBlock::signed_in_elsewhere);
-        // Signed in anew by the host while kept: the host's again.
+        // Signed in anew by the host while kept: the host's again, for the device it was signed in for now.
         host.keep(0x1b1d9381);
-        host.add(0x1b1d9381);
-        assert(host.kept.empty() && host.signed_in_by_host(0x1b1d9381));
+        host.add(0x1b1d9381, a);
+        assert(host.kept.empty() && host.signed_in_by_host(0x1b1d9381) && host.device_of(0x1b1d9381) == a);
     }
 
     // Keyboard and mouse: without a stream behind it, only a release, and only on the shared devices.
@@ -151,5 +240,7 @@ int main() {
     assert(kbm_route(true, true, true) == KbmRoute::own);
     assert(kbm_route(true, false, false) == KbmRoute::none);
     assert(kbm_route(true, true, false) == KbmRoute::none);
+    // Without libSceMbus, an unbound controller only while the console has exactly one profile signed in.
+    assert(unbound_ok(1) && !unbound_ok(0) && !unbound_ok(2) && !unbound_ok(-1));
     return 0;
 }

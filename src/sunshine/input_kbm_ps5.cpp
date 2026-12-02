@@ -181,7 +181,7 @@ static uint64_t seat_kbm_device(uint32_t handle, uint32_t user, const char *what
     late = false;
     for (const uint64_t device : forms) {
         rc = ps_profile_bind(device, user);
-        if (const auto took = std::chrono::steady_clock::now() - added; rc == 0 && took >= seat_in_time) {
+        if (const auto took = std::chrono::steady_clock::now() - added; rc == 0 && took >= prospero::seat_in_time) {
             late = true;
             BOOST_LOG(warning) << "PS5 virtual "sv << what << " of a device's profile: its bind answered "sv
                                << std::chrono::duration_cast<std::chrono::microseconds>(took).count()

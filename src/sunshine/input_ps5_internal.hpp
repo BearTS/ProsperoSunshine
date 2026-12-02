@@ -151,12 +151,15 @@ struct input_raw_t {
     uint32_t user = 0;
     // Profiles (device_profiles.hpp): the paired device each pad belongs to, by its certificate, and the profile the host
     // seated it in (0 while it has none). picked: the profile its stream was started for, the "PS5 Screen" card picked in
-    // Moonlight (0 for a stream started from a game), and whether that profile was in use when the pad asked for it: its
-    // stream only watches from then on (prospero::join_plan, add_pad).
+    // Moonlight (0 for a stream started from a game or the plain "PS5 Screen"), and whether that profile was in use when
+    // the pad asked for it: its stream only watches from then on (prospero::join_plan, add_pad). switched: the profile its
+    // player switched to in this stream (0 if none), where it goes back when it is added again. A pad added for the
+    // console's user without libSceMbus (prospero::unbound_ok) has no seat: it sits in no profile of the host's.
     std::array<std::string, MAX_GAMEPADS> owner{};
     std::array<uint32_t, MAX_GAMEPADS> seat{};
     std::array<uint32_t, MAX_GAMEPADS> picked{};
     std::array<bool, MAX_GAMEPADS> card_in_use{};
+    std::array<uint32_t, MAX_GAMEPADS> switched{};
     // Since when a pad holds the switch (L1+L2+R1+R2, or the keyboard pad's Ctrl+Backspace), and whether it switched already.
     std::array<std::chrono::steady_clock::time_point, MAX_GAMEPADS> switch_since{};
     std::array<bool, MAX_GAMEPADS> switch_done{};
@@ -208,14 +211,6 @@ void set_motors(input_raw_t &input, int nr, uint8_t large, uint8_t small);
 void set_triggers(input_raw_t &input, int nr, const prospero::TriggerBlock &block);
 void removed_device();
 void settle_bus();
-// How long after its add returned a device's bind to its profile may answer and still count as in time. The login manager
-// looks at a new device a few milliseconds after it is added and asks who uses one it finds without a profile; a bind
-// after that look doesn't take the question back (10.20, 2026-12-02: a pad bound 5 ms after its add was asked about,
-// those bound within a millisecond never were). The host can't see whether the console asks, so a device bound later
-// than this goes off again at once and is added anew. That is in time: the question only comes up 60 to 95 ms after the
-// add, for a pad gone 8 ms after its add it never did, and one that was up went 10 to 20 ms after its pad
-// (pad_race_probe, 10.20). Not measured for a keyboard or a mouse, which the login manager asks about the same way.
-constexpr auto seat_in_time = std::chrono::milliseconds(2);
 extern std::mutex live_input_mutex;
 extern input_raw_t *live_input;
 

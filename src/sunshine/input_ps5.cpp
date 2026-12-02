@@ -10,6 +10,7 @@
 #include "input/pad_settings.hpp"
 #include "input/profile_rules.hpp"
 #include "platform/ps5/capture.h"
+#include "platform/ps5/diag.h"
 #include "platform/ps5/haptic_envelope.hpp"
 #include "platform/ps5/haptic_guard.h"
 #include "platform/ps5/pad.h"
@@ -413,8 +414,15 @@ input_t input() {
     // Not the user's id: this log goes into the report people post (app/src/psapp/diag.cpp).
     BOOST_LOG(info) << (raw->user ? "PS5 input: virtual pads ready"sv : "PS5 input: no user for virtual pads"sv);
     // What seats a pad in its profile is set up now, so that the first pad's bind is as quick as every later one
-    // (ps_profile_bind_ready). Should it not come up yet, add_pad tries again before it adds a pad.
-    ps_profile_bind_ready();
+    // (ps_profile_bind_ready). Should it not come up yet, add_pad tries again before it adds a pad, and until then only the
+    // host's controller of a device that can choose freely or isn't set yet joins, unbound (prospero::unbound_ok). Said in
+    // sunshine.log and host_diag.log, which the app's diagnostic report reads: a firmware where it never comes up shows there.
+    const bool bind_ready = ps_profile_bind_ready() == 0;
+    BOOST_LOG(info)
+        << (bind_ready
+                ? "PS5 input: libSceMbus is up, pads are seated in their profiles"sv
+                : "PS5 input: libSceMbus isn't up; no pad is seated in a profile until it is (tried again before each pad)"sv);
+    ps_diag_log("ProsperoSunshine: host profile_bind=%s\n", bind_ready ? "ready" : "down");
     // The app's "PS for all players" (off by default). Sunshine doesn't know the key and leaves it alone.
     const auto settings = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
     const auto all = settings.find("ps_button_all_players");

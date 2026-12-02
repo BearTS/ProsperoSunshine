@@ -12,7 +12,9 @@
 #include "input/title_profile.hpp"
 
 #include <chrono>
+#include <optional>
 #include <set>
+#include <string>
 
 using namespace prospero;
 using clock_type = std::chrono::steady_clock;
@@ -202,24 +204,53 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         const SignOut out = sign_out(facts);
         if (!facts.host_signed_in || facts.seated) FUZZ_CHECK(out == SignOut::never);
         if (out == SignOut::now) FUZZ_CHECK(facts.in_front == Answer::no && facts.owns_unseated_pad == Answer::no);
-        (void)join_block({in.ConsumeBool(), static_cast<Answer>(in.ConsumeIntegralInRange<int>(0, 2)), in.ConsumeBool()});
+        {
+            const ProfileUse use{in.ConsumeBool(), static_cast<Answer>(in.ConsumeIntegralInRange<int>(0, 2)), in.ConsumeBool(),
+                                 in.ConsumeBool()};
+            const JoinBlock plain = join_block(use), card = join_block(use, true);
+            // A card is never freer than a list.
+            if (plain != JoinBlock::none) FUZZ_CHECK(card == plain);
+        }
         ProfileSet set;
         for (int i = 0; i < 6; ++i) set.users.push_back(in.ConsumeIntegral<uint32_t>());
         const uint32_t last = in.ConsumeBool() ? set.users[2] : in.ConsumeIntegral<uint32_t>();
         const auto order = join_order(set, last);
         FUZZ_CHECK(order.size() <= set.users.size());
         HostProfiles host;
+        const std::string devices[] = {"", "a", "b"};
         for (int i = 0; i < 30 && in.remaining_bytes() > 0; ++i) {
             const uint32_t user = set.users[in.ConsumeIntegralInRange<size_t>(0, 5)];
+            const std::string &device = devices[in.ConsumeIntegralInRange<size_t>(0, 2)];
             switch (in.ConsumeIntegralInRange<int>(0, 3)) {
-            case 0: host.add(user); FUZZ_CHECK(host.signed_in_by_host(user)); break;
+            case 0:
+                host.add(user, device);
+                FUZZ_CHECK(host.signed_in_by_host(user) && host.device_of(user) == device);
+                break;
             case 1: host.keep(user); break;
-            case 2: host.seat(user); break;
-            default: host.forget(user); FUZZ_CHECK(!host.knows(user)); break;
+            case 2:
+                host.seat(user, device);
+                if (host.knows(user)) FUZZ_CHECK(host.device_of(user) == device);
+                break;
+            default:
+                host.forget(user);
+                FUZZ_CHECK(!host.knows(user) && host.device_of(user).empty() && !host.for_other_device(user, device));
+                break;
             }
             for (const uint32_t u : host.kept) FUZZ_CHECK(!host.signed_in_by_host(u));
         }
         (void)kbm_route(in.ConsumeBool(), in.ConsumeBool(), in.ConsumeBool());
+        {
+            std::optional<ProfileSet> devset;
+            if (in.ConsumeBool()) devset = set;
+            const uint32_t picked = in.ConsumeBool() ? set.users[1] : in.ConsumeIntegral<uint32_t>();
+            const uint32_t switched = in.ConsumeBool() ? set.users[3] : in.ConsumeIntegral<uint32_t>();
+            const bool plays = in.ConsumeBool(), is_host = in.ConsumeBool();
+            const auto plan = join_plan(devset, picked, plays, last, switched, is_host);
+            // A card names one profile the device may play as; nobody plays as the console's user from a card.
+            if (plan.kind == JoinPlan::Kind::card) FUZZ_CHECK(plan.order.size() == 1 && may_play_as(devset, plan.order[0]));
+            if (plan.kind == JoinPlan::Kind::console_user) FUZZ_CHECK(!picked && is_host && !devset);
+            (void)handover_keeps(devset, picked, switched, last, in.ConsumeIntegral<uint32_t>());
+        }
     }
     return 0;
 }
