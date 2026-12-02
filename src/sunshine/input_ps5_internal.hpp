@@ -49,6 +49,8 @@ struct kbm_t {
     ps_mouse *mouse = nullptr;
     uint64_t keyboard_bus = 0, mouse_bus = 0;  // the bus ids they were seated by; 0 for the shared ones
     bool keyboard_failed = false, mouse_failed = false;
+    // Late twice (prospero::LateGuard): off until its device's controller is seated again or a second has passed.
+    prospero::LateGuard keyboard_late, mouse_late;
     prospero::KeyboardState keys;
     prospero::TextTypist text;  // a text from its client's on-screen keyboard, typed by type_texts
     bool text_cut = false;  // the text being typed lost its end, which the log said once

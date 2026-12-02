@@ -129,9 +129,27 @@ inline SeatVerdict seat_verdict(int bind_rc, std::chrono::steady_clock::duration
     return since_add < seat_in_time ? SeatVerdict::ok : SeatVerdict::late;
 }
 
-// A pad whose bind came late is added once more at once: the bus has settled by then, and libSceMbus is loaded. Late
-// twice, it stays off until its next press. A failed bind isn't tried again in the same call.
+// A device whose bind came late is added once more at once: the bus has settled by then, and libSceMbus is loaded. Late
+// twice, it stays off: a pad until its next press, a keyboard or mouse until its device's controller is seated again or
+// late_retry_gap has passed (LateGuard). A failed bind isn't tried again in the same call.
 inline bool seat_again(SeatVerdict first) { return first == SeatVerdict::late; }
+
+constexpr std::chrono::seconds late_retry_gap{1};
+
+// The off state of a device's own keyboard or mouse after it was late twice: each use would add it anew otherwise, and
+// every add waits for the bus to settle (up to 250 ms) under the input's lock.
+struct LateGuard {
+    std::chrono::steady_clock::time_point off_since{};
+    bool off = false;
+
+    void late_twice(std::chrono::steady_clock::time_point now) {
+        off = true;
+        off_since = now;
+    }
+    // Its device's controller was seated again: the bus answers in time again, most likely.
+    void seated_again() { off = false; }
+    bool may_try(std::chrono::steady_clock::time_point now) const { return !off || now - off_since >= late_retry_gap; }
+};
 
 // --- Starting a game ---
 

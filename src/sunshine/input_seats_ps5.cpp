@@ -738,6 +738,12 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
     }
     input.seat[nr] = user;
     input.host_profiles.seat(user, cert);  // a kept profile is the host's again, and this device's
+    // Its device's own keyboard and mouse, off after binding late twice, may try again (prospero::LateGuard).
+    for (const auto &kbm : input.own)
+        if (kbm->owner == cert) {
+            kbm->keyboard_late.seated_again();
+            kbm->mouse_late.seated_again();
+        }
     BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " attached in its device's profile"sv
                     << (host ? " as the host's controller"sv : ""sv)
                     << (plan.kind == Kind::console_user ? ", the console's user"sv : ""sv) << " (added in "sv << add_us

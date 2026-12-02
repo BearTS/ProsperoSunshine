@@ -125,6 +125,17 @@ int main() {
         assert(seat_verdict(static_cast<int>(0x809b0005), 30ms) == SeatVerdict::failed);
         assert(seat_again(SeatVerdict::late) && !seat_again(SeatVerdict::ok) && !seat_again(SeatVerdict::failed));
         static_assert(seat_in_time >= 1ms && seat_in_time <= 5ms);
+        // A keyboard or mouse late twice stays off for late_retry_gap, or until its device's controller is seated again.
+        LateGuard guard;
+        const auto t0 = std::chrono::steady_clock::now();
+        assert(guard.may_try(t0));
+        guard.late_twice(t0);
+        assert(!guard.may_try(t0) && !guard.may_try(t0 + 999ms) && guard.may_try(t0 + late_retry_gap));
+        guard.seated_again();
+        assert(guard.may_try(t0));
+        guard.late_twice(t0);
+        guard.late_twice(t0 + 500ms);  // late twice again on its next try: the gap starts anew
+        assert(!guard.may_try(t0 + 1200ms) && guard.may_try(t0 + 1500ms));
     }
 
     // Starting a game while nobody is in front: only a device with profiles of its own starts it for one of them.
