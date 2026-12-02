@@ -24,6 +24,35 @@ int main() {
     assert((join_order(set, 0x1b1d9389) == std::vector<uint32_t>{0x1b1d9381, 0x1b1d9382, 0x1b1d9383}));
     assert(join_order(*parse_profiles("none"), 0x1b1d9381).empty());
 
+    // A profile picked in Moonlight: the stream's first controller plays as it or not at all, for a device with a list
+    // and for one that can choose freely or isn't set yet.
+    using Kind = JoinPlan::Kind;
+    const auto free = parse_profiles("free");
+    for (const auto &any : {free, std::optional<ProfileSet>()}) {
+        const auto first = join_plan(any, 0x1b1d9389, false, 0);
+        assert(first.kind == Kind::card && (first.order == std::vector<uint32_t>{0x1b1d9389}));
+        // A further controller of such a device has no profile: the card named one, and nobody is asked.
+        const auto second = join_plan(any, 0x1b1d9389, true, 0x1b1d9381);
+        assert(second.kind == Kind::list && second.order.empty());
+        // Without a card it watches until one is picked.
+        assert(join_plan(any, 0, false, 0).kind == Kind::pick);
+        assert(join_plan(any, 0, true, 0).kind == Kind::pick);
+    }
+    const auto listed = std::optional<ProfileSet>(set);
+    const auto first = join_plan(listed, 0x1b1d9382, false, 0x1b1d9383);
+    assert(first.kind == Kind::card && (first.order == std::vector<uint32_t>{0x1b1d9382}));
+    // A further controller of a device with a list takes the next of its profiles, where it last switched to first.
+    const auto second = join_plan(listed, 0x1b1d9382, true, 0x1b1d9383);
+    assert(second.kind == Kind::list && (second.order == std::vector<uint32_t>{0x1b1d9383, 0x1b1d9381, 0x1b1d9382}));
+    // A game started from the list, or a picked profile the device no longer has: its list, as before.
+    for (const uint32_t picked : {0u, 0x1b1d9389u}) {
+        const auto plan = join_plan(listed, picked, false, 0);
+        assert(plan.kind == Kind::list && (plan.order == std::vector<uint32_t>{0x1b1d9381, 0x1b1d9382, 0x1b1d9383}));
+    }
+    // A device that only watches has nothing to pick, whatever its stream names.
+    assert(join_plan(parse_profiles("none"), 0x1b1d9381, false, 0).kind == Kind::none);
+    assert(join_plan(parse_profiles("guest"), 0x1b1d9381, false, 0).kind == Kind::none);
+
     // Starting a game while nobody is in front: only a device with profiles of its own starts it for one of them.
     assert(launch_sign_in(set, Answer::no) == LaunchSignIn::yes);
     assert(launch_sign_in(*parse_profiles("1b1d9381,guest"), Answer::no) == LaunchSignIn::yes);

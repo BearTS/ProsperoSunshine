@@ -50,6 +50,35 @@ inline std::vector<uint32_t> join_order(const ProfileSet &set, uint32_t last) {
     return order;
 }
 
+// --- A profile picked in Moonlight ---
+
+// A device's app list has a "PS5 Screen" card per profile it may play as, and a stream started from one carries that
+// profile (`picked`; 0 for a stream started from a game of the list). No controller gets the console's own question,
+// "Who's using this controller?": whoever answers it can pick a profile in use, and the console then takes it from the
+// controller playing as it (the login manager disconnects that one, seen on 10.20).
+//   card   the stream's first controller plays as the picked profile or not at all: while someone else has it, the
+//          stream only watches (join_block: held or signed_in_elsewhere).
+//   list   the next of the device's own profiles that is free (join_order): a stream started from a game, a further
+//          controller, or a picked profile the device no longer has. A device without a list has none for a further
+//          controller, as the card named one profile.
+//   pick   a device that may play as any profile streams without one picked: it watches.
+//   none   the device has no profile.
+struct JoinPlan {
+    enum class Kind { card, list, pick, none } kind = Kind::none;
+    std::vector<uint32_t> order;
+};
+
+// set: the device's profiles (nullopt while not set, which counts as a free choice). plays: another controller of the
+// device is on the console already. last: the profile this controller last switched to.
+inline JoinPlan join_plan(const std::optional<ProfileSet> &set, uint32_t picked, bool plays, uint32_t last) {
+    const bool any = !set || set->free;
+    if (!any && set->users.empty()) return {JoinPlan::Kind::none, {}};
+    const bool card = may_play_as(set, picked);
+    if (card && !plays) return {JoinPlan::Kind::card, {picked}};
+    if (!any) return {JoinPlan::Kind::list, join_order(*set, last)};
+    return {card ? JoinPlan::Kind::list : JoinPlan::Kind::pick, {}};
+}
+
 // --- Starting a game ---
 
 // A game starts for the profile in front. With nobody in front it has no clear owner: with nobody signed in launchApp
