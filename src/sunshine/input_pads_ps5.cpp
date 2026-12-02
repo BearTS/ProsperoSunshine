@@ -107,7 +107,21 @@ int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_
 
 int rebind_gamepad(input_t &input, const gamepad_id_t &id, feedback_queue_t feedback) {
     if (id.globalIndex < 0 || id.globalIndex >= MAX_GAMEPADS) return -1;
+    const int nr = id.globalIndex;
+    const uint32_t picked = gamepad_picked(feedback);
     std::lock_guard lock(input->mutex);
+    // The stream taking up its device's last one may have been started for another profile: a pad that stream left in a
+    // different one goes, and a press adds it anew, in the profile picked now. Its device's own keyboard and mouse sat
+    // where its first pad played.
+    if (input->pads[nr] && picked && picked != input->picked[nr] && input->seat[nr] != picked) {
+        bench_pad(*input, nr);
+        close_kbm_without_pad(*input, input->owner[nr]);
+        BOOST_LOG(info) << "PS5 virtual pad "sv << nr
+                        << " left its profile: its device's new stream was started for another one; a press adds it again"sv;
+    }
+    input->picked[nr] = picked;
+    input->card_in_use[nr] = false;
+    input->watch_told[nr] = {};
     input->feedback[id.globalIndex] = std::move(feedback);
     input->client_index[id.globalIndex] = id.clientRelativeIndex;
     request_motion(*input, id.globalIndex);
