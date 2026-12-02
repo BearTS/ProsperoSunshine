@@ -30,6 +30,17 @@ int main() {
     assert(parse_profiles(many.substr(0, many.rfind(','))));       // 16 is fine
     assert(format_user_id(0x1b1d9381) == "1b1d9381");
 
+    // Who may play as what: a device with a list as those, one that can choose freely or isn't set yet as any profile,
+    // one that only watches as none. Never as no profile.
+    assert(may_play_as(two, 0x1b1d9381) && !may_play_as(two, 0x1b1d9383));
+    assert(may_play_as(parse_profiles("free"), 0x1b1d9383) && may_play_as(std::nullopt, 0x1b1d9383));
+    assert(!may_play_as(parse_profiles("none"), 0x1b1d9381) && !may_play_as(parse_profiles("guest"), 0x1b1d9381));
+    for (const uint32_t nobody : {0u, 0xffffffffu})
+        assert(!may_play_as(parse_profiles("free"), nobody) && !may_play_as(std::nullopt, nobody) && !may_play_as(two, nobody));
+    // Each of them picks its profile in Moonlight, but one that only watches.
+    assert(picks_profile(two) && picks_profile(parse_profiles("free")) && picks_profile(std::nullopt));
+    assert(!picks_profile(parse_profiles("none")) && !picks_profile(parse_profiles("guest")));
+
     // The file.
     const auto dir = std::filesystem::temp_directory_path() / ("device_profiles_test_" + std::to_string(getpid()));
     std::filesystem::create_directories(dir);

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Which console profiles a paired device may play as, set on the web page (at pairing, or later in Devices). A file of
 // its own like device_modes.txt, <appdata>/device_profiles.txt, one "<uuid> <profiles>" a line, where <profiles> is
-//   free     the device may pick any profile on the console: it can reach every profile's games and saves (risky)
+//   free     the device may play as any profile on the console, picked in Moonlight: it can reach every profile's games
+//            and saves (risky)
 //   none     no profile: the device may watch, but none of its controllers plays (0 profiles)
 //   <list>   comma-separated, at least one of: a profile's user id in hex (its /user/home folder), and "guest" (Quick
 //            Play, a one-time guest whose savegames aren't kept)
-// A device without a line has not been set yet and plays as before this setting: the console asks for each controller.
+// A device without a line has not been set yet and counts as "free". The console's own question, "Who's using this
+// controller?", is asked for no device: whoever answers it can pick a profile in use (input/profile_rules.hpp).
 // Errors fail closed, as a device limited to some profiles must not get a free choice by one: a line whose profiles don't
 // read only watches ("none"), and while the file exists but can't be read every device only watches, and nothing is
 // written over it.
@@ -36,6 +38,18 @@ struct ProfileSet {
 
 // The console has at most 16 profiles (SCE_USER_SERVICE_MAX_REGISTER_USERS on the PS4).
 inline constexpr std::size_t max_profiles = 16;
+
+// Whether a device may play as a profile: one of its list, or any for a device that can choose freely or isn't set yet
+// (nullopt).
+inline bool may_play_as(const std::optional<ProfileSet> &set, uint32_t user) {
+    if (user == 0 || user == 0xffffffffu) return false;
+    if (!set || set->free) return true;
+    return std::find(set->users.begin(), set->users.end(), user) != set->users.end();
+}
+
+// Whether a device picks the profile it plays as in Moonlight, from a "PS5 Screen" card per profile it may play as
+// (process_ps5.cpp): every device but one that only watches, which has none to pick.
+inline bool picks_profile(const std::optional<ProfileSet> &set) { return !set || set->free || !set->users.empty(); }
 
 inline std::optional<uint32_t> parse_user_id(std::string_view text) {
     if (text.empty() || text.size() > 8) return std::nullopt;
