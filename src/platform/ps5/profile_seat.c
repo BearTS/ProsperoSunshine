@@ -175,6 +175,11 @@ int ps_profile_foreground(uint32_t *user)
 #define MBUS_NO_DEVICE ((int)0x809b0005)
 #define BIND_TRIES 30
 
+int ps_profile_bind_ready(void)
+{
+    return setup() ? 0 : -1;
+}
+
 int ps_profile_bind(uint64_t device, uint32_t user)
 {
     const mbus_bind_fn bind = setup();

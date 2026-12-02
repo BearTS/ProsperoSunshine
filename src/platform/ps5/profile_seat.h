@@ -30,6 +30,12 @@ int ps_profile_sign_out(uint32_t user);
 int ps_profile_credential_restore_failures(void);
 // The profile in front on the console (whoever the TV shows) in *user, 0 if none. 0, or <0 when the system didn't say.
 int ps_profile_foreground(uint32_t *user);
+// Sets libSceMbus up for ps_profile_bind if it isn't yet: 0 once it is, -1 while it isn't (a failed try is repeated at
+// most once a second). To be called before a device to be bound is added, not left to its bind: loading the library takes
+// about 5 ms the first time (10.20), and the login manager looks at a new device about 10 ms after the bus announces
+// it. With the bind 5 ms late it had already found no owner and asked who uses the controller (10.20, 2026-12-02: the
+// first pad after the host's start; the later ones, bound within a millisecond, were "Assigned" without a question).
+int ps_profile_bind_ready(void);
 // Gives the device with this bus id to the profile: a pad by ps_pad_device_id, a keyboard or mouse by its handle with a
 // device type above it (input_kbm_ps5.cpp, seat_kbm_device). 0, or the system's error; -1 while libSceMbus is not up.
 int ps_profile_bind(uint64_t device, uint32_t user);

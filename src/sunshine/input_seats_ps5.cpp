@@ -551,6 +551,12 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
         return pad_open::watching;
     };
     if (card_in_use(input, nr)) return in_use(input.picked[nr]);
+    // No pad is added while it couldn't be bound to its profile at once: the console would ask who uses it. That is so
+    // right after the host restarts in the middle of a stream, until libSceMbus is up (ps_profile_bind_ready).
+    if (ps_profile_bind_ready() != 0) {
+        tell("the console's bus for seating it isn't up yet"sv, who + "'s controller can't join yet. Press a button to try again");
+        return pad_open::watching;
+    }
     // The first of these profiles the pad may join (prospero::join_block), signed in if it isn't. Signing one in fails when
     // the console already has its four sessions (0x80960101 on 10.20).
     uint32_t user = 0, full = 0, elsewhere = 0;

@@ -412,6 +412,9 @@ input_t input() {
     raw->user = ps_pad_default_user();
     // Not the user's id: this log goes into the report people post (app/src/psapp/diag.cpp).
     BOOST_LOG(info) << (raw->user ? "PS5 input: virtual pads ready"sv : "PS5 input: no user for virtual pads"sv);
+    // What seats a pad in its profile is set up now, so that the first pad's bind is as quick as every later one
+    // (ps_profile_bind_ready). Should it not come up yet, add_pad tries again before it adds a pad.
+    ps_profile_bind_ready();
     // The app's "PS for all players" (off by default). Sunshine doesn't know the key and leaves it alone.
     const auto settings = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
     const auto all = settings.find("ps_button_all_players");
