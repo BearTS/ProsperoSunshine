@@ -188,16 +188,16 @@
       <label class="choice">
         <input type="radio" name="profiles-mode" value="list" checked>
         <span>
-          <strong>Only these profiles</strong>
-          <span class="muted">Each controller of this device joins as the next ticked profile, without the console asking who uses it. A player switches to the next one with Ctrl+Backspace on a keyboard, or by holding L1+L2+R1+R2 for two seconds on a controller; once it has gone round all of them, it waits 20 seconds before switching again. That controller starts there next time. With none ticked the device can watch, but its controllers don't join.</span>
+          <strong id="profiles-list-title">Only these profiles</strong>
+          <span class="muted">Moonlight shows a PS5 Screen for each ticked profile, and the first controller plays as the one picked; in a game started from the list, and for every further controller, it is the next ticked profile that is free. A player switches to the next one with Ctrl+Backspace on a keyboard, or by holding L1+L2+R1+R2 for two seconds on a controller; once it has gone round all of them, it waits 20 seconds before switching again. That controller starts there next time. With none ticked the device can watch, but its controllers don't join.</span>
         </span>
       </label>
-      <div id="profiles-list" class="profiles-list"></div>
+      <div id="profiles-list" class="profiles-list" role="group" aria-labelledby="profiles-list-title"></div>
       <label class="choice">
         <input type="radio" name="profiles-mode" value="free">
         <span>
           <span class="choice-head"><strong>Can choose freely</strong> <span class="badge risky">Risky</span></span>
-          <span class="muted">The console asks "Who's using this controller?" and this device can pick any profile on the console, with its games, saves and trophies.</span>
+          <span class="muted">Moonlight shows a PS5 Screen for every profile on the console, and this device plays as the one picked, with its games, saves and trophies. For a device you trust: saving this marks it trusted.</span>
         </span>
       </label>
       <p id="profiles-summary" class="summary" role="status"></p>

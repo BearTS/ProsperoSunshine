@@ -134,9 +134,6 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .profiles-list label .muted { font-size: .85em; }
 .profiles-list .avatar { width: 28px; height: 28px; flex: none; border-radius: 50%; object-fit: cover; background: var(--bg); }
 .profiles-list .avatar.blank { border: 1px dashed var(--line); box-sizing: border-box; }
-/* A list that only looks off keeps its text readable: the pictures and boxes dim, the words go muted. */
-.profiles-list.off .avatar, .profiles-list.off input { opacity: .5; }
-.profiles-list.off label > span:not(.avatar) { color: var(--muted); }
 .profiles-list label.later { cursor: default; }
 .profiles-list label.later .avatar { opacity: .55; }
 .summary { margin: .5rem 0 0; padding: .5rem .75rem; border-radius: 8px; background: var(--bg); }

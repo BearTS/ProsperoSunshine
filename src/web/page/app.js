@@ -1133,10 +1133,16 @@ function explanation(d, profiles) {
   return box;
 }
 
+// The question before a device is trusted: from its badge, where it plays as any profile already, and from the profiles
+// dialog, where choosing "Can choose freely" is what makes it so (editProfiles).
+function confirmTrust(d, choosing = false) {
+  return confirm(`Trust ${d.name || d.uuid}? It ${choosing ? 'will play' : 'keeps playing'} as any profile on the console, yours `
+    + 'included. Devices shows it as Trusted, the risky setup notice leaves it out, and it sees the apps hidden in Apps.');
+}
+
 async function setTrust(d, trusted) {
   const name = d.name || d.uuid;
-  if (trusted && !confirm(`Trust ${name}? It keeps playing as any profile on the console, yours included. Devices shows it `
-    + 'as Trusted, the risky setup notice leaves it out, and it sees the apps hidden in Apps.')) return;
+  if (trusted && !confirmTrust(d)) return;
   try {
     await api('/api/devices/trust', { uuids: [d.uuid], trusted });
     notice(trusted ? `${name} is trusted.` : `${name} is no longer trusted.`);
@@ -1204,7 +1210,8 @@ function renderDevices(devices, streams = [], trusted = [], followDefault = fals
       d.streaming === '1' ? el('span', { class: 'badge live', text: 'streaming' }) : null,
       d.streaming === '1' ? el('button', { class: 'danger', text: 'End stream', 'aria-label': `End stream: ${d.name || d.uuid}`,
         onclick: () => endStream(stream || { uuid: d.uuid, name: d.name }) }) : null,
-      el('button', { text: 'Profiles', 'aria-label': `Profiles: ${d.name || d.uuid}`, onclick: () => editProfiles(d) }),
+      el('button', { text: 'Profiles', 'aria-label': `Profiles: ${d.name || d.uuid}`,
+        onclick: () => editProfiles(d, false, trusted.includes(d.uuid)) }),
       el('button', { text: 'Rename', 'aria-label': `Rename: ${d.name || d.uuid}`, onclick: () => rename(d) }),
       el('button', { class: 'danger', text: 'Unpair', 'aria-label': `Unpair: ${d.name || d.uuid}`, onclick: () => unpair(d) }),
       why);
@@ -1258,7 +1265,7 @@ $('risk-never').addEventListener('click', async () => {
 });
 
 // Profiles: which console profiles a paired device may play as (src/control/device_profiles.hpp). The host keeps them as
-// text: null (not set: the console asks, as before), "free", "none", or user ids and "guest" separated by commas.
+// text: null (not set, which counts as "free"), "free", "none", or user ids and "guest" separated by commas.
 let lastDevices = [];
 let consoleUsers = null;  // [{id, name}], asked for once per page load, and again for a profile it doesn't have
 let usersLoading = null;  // the request running, which every caller shares
@@ -1306,10 +1313,10 @@ function profilesOf(text, trusted = false) {
   const p = parseProfiles(text);
   if (!p.set || p.free) {
     const line = p.set ? 'can choose any profile on the console'
-      : 'not set yet, the console asks who uses each controller and any profile can be picked';
+      : 'not set yet, any profile can be picked in Moonlight';
     const how = p.set
-      ? 'Whoever holds this device\'s controllers can pick any profile on the console, yours included, and load, overwrite or delete its saves.'
-      : 'Until its profiles are chosen, this device works as "Can choose freely": the console asks who uses each controller, and any profile can be picked, yours included.';
+      ? 'Whoever holds this device can pick any profile on the console in Moonlight, yours included, and load, overwrite or delete its saves.'
+      : 'Until its profiles are chosen, this device works as "Can choose freely": Moonlight shows a PS5 Screen for every profile, and any can be picked, yours included.';
     if (trusted) return { text: line, badge: 'Trusted', badgeClass: 'trusted', trusted: true, why: `You trust this device: it also sees the apps hidden in Apps. ${how}` };
     return { text: line, badge: p.set ? 'Risky' : 'profiles not set', badgeClass: p.set ? 'risky' : 'unset', trusted: false,
       why: `${how} Choose its profiles to limit it, or trust it if it's yours.` };
@@ -1326,17 +1333,18 @@ function profilesSummary(form) {
   const ticked = [...form.querySelectorAll('#profiles-list input:checked')];
   const box = $('profiles-summary');
   box.classList.toggle('risky', free);
-  $('profiles-list').classList.toggle('off', free);
-  // Under a free choice the profiles only look off: ticking one picks "Only these profiles" (editProfiles).
-  for (const input of form.querySelectorAll('#profiles-list input')) input.disabled = input.value === 'guest';
+  // The profiles to tick belong to "Only these profiles": a free choice has none, and what was ticked stays for a way back.
+  $('profiles-list').hidden = free;
   const names = ticked.filter((i) => i.value !== 'guest').map((i) => i.dataset.label);
   if (free) {
-    box.textContent = 'Anyone using this device can play as any profile on this console. Choose this only for a device you trust as much as the console itself.';
+    box.textContent = 'Anyone using this device can play as any profile on this console, picked in Moonlight. Choose this only for a device you trust as much as the console itself.';
   } else if (!names.length) {
     box.textContent = 'No profile: this device can watch, but its controllers don\'t join the game.';
+  } else if (names.length === 1) {
+    box.textContent = `Its first controller plays as ${names[0]}. A further controller doesn't join.`;
   } else {
-    box.textContent = `Its controllers join as ${names.join(', then ')}, in the order they are first used (or where each last switched to), `
-      + 'without the console asking. A further controller doesn\'t join.';
+    box.textContent = `Moonlight shows a PS5 Screen for each of ${names.join(', ')}: the first controller plays as the one picked, `
+      + 'and each further one as the next of them that is free (or where it last switched to). A controller beyond them doesn\'t join.';
   }
 }
 
@@ -1350,8 +1358,10 @@ function profileRow(u, checked) {
   return { input, row: el('label', {}, input, picture, el('span', { text: u.name || `profile ${u.id}` })) };
 }
 
-// Opens the profiles dialog for a device; after a pairing, "Decide later" leaves them unset.
-async function editProfiles(device, afterPairing = false) {
+// Opens the profiles dialog for a device; after a pairing, "Decide later" leaves them unset. "Can choose freely" is for
+// a device its owner trusts: choosing it asks, as the device's badge would (confirmTrust), and saving it marks the device
+// trusted. A no goes back to "Only these profiles" with what was ticked there.
+async function editProfiles(device, afterPairing = false, trusted = false) {
   let users;
   try { users = await loadUsers(); } catch (e) { failed(e); return; }
   const dialog = $('profiles-dialog');
@@ -1362,8 +1372,8 @@ async function editProfiles(device, afterPairing = false) {
     ? 'Which console profiles does this device play as? You can change this later in Devices.'
     : 'Which console profiles does this device play as?';
   // Guest first, but not yet: the host can't add a Quick Play guest without the console's question, and that question
-  // lets whoever answers it pick any profile, also one someone at the console is playing on. Kept in view so it's known
-  // to be coming; a device's stored "guest" is kept and does nothing until then.
+  // lets whoever answers it pick any profile, also one someone at the console is playing on, so the host never brings
+  // it up. Kept in view so it's known to be coming; a device's stored "guest" is kept and does nothing until then.
   const guest = el('input', { type: 'checkbox', value: 'guest', disabled: '' });
   guest.dataset.label = 'Guest (Quick Play)';
   guest.checked = false;
@@ -1371,39 +1381,58 @@ async function editProfiles(device, afterPairing = false) {
   const rows = [el('label', { class: 'later' }, guest, blank(), el('span', {}, 'Guest (Quick Play) ',
     el('span', { class: 'muted', text: 'a one-time guest, no savegames are kept. Coming later: for now, create up to ' +
       'four guest profiles on the console, one per controller, and tick them below' })))];
-  rows.push(...users.map((u) => {
-    const { input, row } = profileRow(u, current.users.includes(u.id));
-    // One step, not two: a profile picked while "Can choose freely" is on switches to "Only these profiles" with it ticked.
-    input.addEventListener('click', () => {
-      if (!form.querySelector('input[name="profiles-mode"][value="free"]').checked) return;
-      input.checked = true;
-      form.querySelector('input[name="profiles-mode"][value="list"]').checked = true;
-      profilesSummary(form);
-    });
-    return row;
-  }));
+  rows.push(...users.map((u) => profileRow(u, current.users.includes(u.id)).row));
   $('profiles-list').replaceChildren(...rows);
-  form.querySelector(`input[name="profiles-mode"][value="${current.free ? 'free' : 'list'}"]`).checked = true;
+  const listOption = form.querySelector('input[name="profiles-mode"][value="list"]');
+  const freeOption = form.querySelector('input[name="profiles-mode"][value="free"]');
+  (current.free ? freeOption : listOption).checked = true;
   $('profiles-later').textContent = afterPairing ? 'Decide later' : 'Cancel';
   profilesSummary(form);
-  form.onchange = () => profilesSummary(form);
+  // Asked once per dialog, and not for a device that is trusted and free already.
+  let trustAccepted = current.free && trusted;
+  const confirmFree = () => {
+    if (!freeOption.checked || trustAccepted) return true;
+    trustAccepted = confirmTrust(device, true);
+    if (trustAccepted) return true;
+    listOption.checked = true;
+    profilesSummary(form);
+    listOption.focus();
+    return false;
+  };
+  form.onchange = () => {
+    profilesSummary(form);
+    confirmFree();
+  };
+  // A device that was free but not trusted reaches Save without touching the choice.
+  form.onsubmit = (event) => {
+    if (event.submitter?.value === 'save' && !confirmFree()) event.preventDefault();
+  };
   dialog.returnValue = '';
   const answer = await new Promise((resolve) => {
     dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
     dialog.showModal();
   });
   if (answer !== 'save') {
-    if (afterPairing) notice('The profiles are not set yet: until then the console asks who uses each controller.');
+    if (afterPairing) notice('The profiles are not set yet: until then this device can play as any profile, picked in Moonlight.');
     return;
   }
-  const free = form.querySelector('input[name="profiles-mode"][value="free"]').checked;
-  const ticked = [...form.querySelectorAll('#profiles-list input:checked')].map((i) => i.value);
+  const free = freeOption.checked;
+  if (free && !trustAccepted) return;
+  const ticked = free ? [] : [...form.querySelectorAll('#profiles-list input:checked')].map((i) => i.value);
   const profiles = formatProfiles({ free, users: ticked.filter((v) => v !== 'guest'), guest: ticked.includes('guest') });
+  let saved = false;
   try {
     await api('/api/devices/profiles', { uuid: device.uuid, profiles });
-    notice('The profiles were saved.');
+    saved = true;
+    // The profiles first: only a device that plays as any profile can be trusted.
+    if (free && !trusted) await api('/api/devices/trust', { uuids: [device.uuid], trusted: true });
+    notice(free && !trusted ? 'The profiles were saved, and the device is trusted.' : 'The profiles were saved.');
     refreshAfterChange();
-  } catch (e) { failed(e); }
+  } catch (e) {
+    if (!saved) { failed(e); return; }
+    refreshAfterChange();
+    notice(`The profiles were saved, but the device couldn't be marked trusted: ${e.message || String(e)}`, true);
+  }
 }
 
 // The console's menus: which profiles reach them from Moonlight (src/control/menu_access.hpp). null while not chosen: the
