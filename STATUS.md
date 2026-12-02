@@ -110,6 +110,52 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
 
 ## Neuere Nachweise
 
+### Profilkarten statt der Frage der Konsole (2026-12-02, 10.20, Debug-Builds `cards1` bis `cards4` aus dem Speicher, nicht veröffentlicht)
+
+PS5 Pro mit 10.20. Der Besitzer mit Moonlight für Windows (Tastatur als Controller) und einem DualSense an der Konsole in
+einem Spiel; dazu die Testclients ohne Fenster (`mlharness`, virtuelle Controller, je ein gepaartes Gerät mit freier
+Wahl, ohne Einstellung, mit zwei eigenen Profilen und als Zuschauer) und das Kernel-Log der Konsole. Noch nicht auf 13.00.
+
+- **Ausgangslage (0.7.0-debug):** Ein Gerät mit freier Wahl bekam die Frage der Konsole und beantwortete sie mit dem
+  Profil, das der DualSense spielte: `#LOGIN MGR# sceMbusDisconnectDevice` auf den DualSense, `REMOVED`, das Pad des
+  Streams bekam das Profil. Nach dem Wiederverbinden nahm das Spiel laut Besitzer nur die Eingabe des Streams, bis der
+  Stream endete.
+- **Karte eines belegten Profils:** „not added: the profile its stream was started for is in use“, der Stream schaut zu,
+  der DualSense spielt weiter (Besitzer, zweimal). Mit zwei Testclients mit freier Wahl dasselbe: Der zweite sieht die
+  Karte des ersten als belegt, schaut von ihr aus nur zu, der erste spielt weiter; von der Karte eines anderen Profils
+  spielt er daneben, und die Liste des ersten zeigt dieses dann als belegt (zwei Läufe, je 14 Prüfpunkte).
+- **Karte eines freien Profils:** Der Host meldet es an und setzt das Pad hinein, im Kernel-Log „[onDeviceAdded] Assigned
+  device userId“, keine Frage; ebenso beim erneuten Verbinden. Der Besitzer spielte so als zweiter Spieler neben dem
+  DualSense.
+- **Gerät mit zwei eigenen Profilen:** Seine Liste hat zwei Karten und die Spiele, kein „PS5 Screen“ ohne Profil; nach
+  dessen ID gefragt: abgelehnt. Auf dem Startbildschirm wird die Karte eines Profils ohne Konsolenmenüs abgelehnt. Mit
+  einem Spiel vorne: Die Karte des zweiten Profils spielt als dieses, ein zweiter Controller als das andere, der gehaltene
+  Wechsel setzt den ersten ins andere Profil; vier Pads, viermal „Assigned“.
+- **Zuschauer:** behält „PS5 Screen“ ohne Profil, sein Controller kommt nicht dazu.
+- **Quit von einer Karte** (`close_game_on_quit` an, Spiel vorne): Das Spiel blieb offen, beim Gerät mit Profilen und bei
+  dem mit freier Wahl.
+- **Die Frage beim ersten Pad nach dem Start des Hosts:** Mit `cards1` antwortete der erste Bind 5 ms nach dem Hinzufügen
+  (er lud dabei `libSceMbus`), der Login-Manager hatte das Pad schon ohne Besitzer gesehen und stellte die Frage; sie mit
+  einem anderen Profil beantwortet, meldete die Konsole dieses an und gab ihm das Pad, der Host setzte es 0,1 s später
+  zurück. Die nächsten Pads (Bind unter 1 ms): „Assigned“. In drei älteren Hostlogs dauerte der erste Bind nach dem
+  Start ebenfalls 5 ms. Mit `cards2` (Bibliothek beim Start geladen): erstes Pad „Assigned“.
+- **Was die Frage wieder schließt** (`pad_race_probe`: ein Pad ohne Nutzer, nach 8, 40, 150 und 700 ms entfernt): nach
+  8 ms keine Frage; nach 40 ms wurde die Szene 71 ms nach dem Hinzufügen angelegt und 10 ms später abgebaut; nach 150 und
+  700 ms 20 und 10 ms nach dem Entfernen abgebaut. Die Szene entsteht 60 bis 95 ms nach dem Hinzufügen. Ein Bind nach dem
+  Blick des Login-Managers nimmt die Frage nicht zurück.
+- **Der Schutz** (ein Pad, dessen Bind später als 2 ms nach dem Hinzufügen antwortet, wird sofort entfernt und einmal neu
+  hinzugefügt): Mit einem Build, der den Bind um 5 ms verzögert, gingen vier Pads nach wenigen Millisekunden wieder; bei
+  zweien reagierte der Login-Manager nicht, bei zweien legte er die Szene an und baute sie 1 bis 11 ms später ab. Das
+  Hinzufügen selbst dauert neben einem laufenden Stream 0,1 bis 8,7 ms und zählt nicht: Ohne Verzögerung wurden elf
+  Geräte (neun Pads, eine Tastatur, eine Maus) alle „Assigned“; die sieben Pads mit gemessener Zeit hatten ihren Bind 0,5
+  bis 1,5 ms nach dem Hinzufügen. Für Tastatur und Maus gilt derselbe Schutz; dass er dort ein spät gebundenes Gerät
+  wieder entfernt, ist nicht gemessen.
+- **Tastatur und Maus eines Geräts mit freier Wahl** (Testclient mit Controller, Spiel vorne): eine eigene Tastatur und
+  Maus im Profil des Controllers („attached in its device's profile“), drei Geräte, dreimal „Assigned“, keine Frage.
+- **Stopps des Hosts:** viermal über `QUIT`, jedes Mal `exit_value=0`.
+- **Webseite:** Der Dialog für die Profile (Rückfrage bei freier Wahl, zurück zur Liste bei Nein, „Trusted“ beim
+  Speichern) lief gegen `tools/web_mock.py`; auf der Konsole bediente ihn der Besitzer.
+
 ### Release 0.7.0 auf der Konsole, lokaler Build (2026-11-30, 13.00)
 
 Konsolenrunde mit dem Kandidaten `bf79265d`, normal installiert: App `v01.000.035`, Host-Datei, Kopie im Autoload-Slot

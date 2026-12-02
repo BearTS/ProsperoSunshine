@@ -1,5 +1,51 @@
 # Changelog
 
+## Unreleased
+
+Tried on a PS5 Pro with 10.20 (`STATUS.md`). By the owner, with Moonlight for Windows (its keyboard as the controller)
+and a DualSense at the console in a game: a stream started from the card of the profile in use only watches while the
+DualSense keeps playing; one started from a free profile's card plays as it without the console's question, also when
+left and entered again. With test clients: two devices that can choose freely, where the second finds the first one's
+profile marked in use, only watches from its card and plays from another one's beside it; a device with two profiles
+of its own (its two cards and the games, the plain "PS5 Screen" refused by its ID, playing from its second card over a
+game, a second controller, switching); a spectator; Quit from a card with a game open; the own keyboard and mouse of a
+device that can choose freely; and, with the bind delayed on purpose, a controller bound late going off again before
+the question shows. Not tried yet: 13.00, and Moonlight clients other than the one for Windows.
+
+### Changed
+
+- **The profile is picked in Moonlight, and the console no longer asks "Who's using this controller?".** Whoever answered
+  that question from a stream could pick the profile someone in the room was playing as, and the console then took it
+  from them: their controller was disconnected, and once it was back the game still answered only the stream's, until
+  that stream ended (seen on 10.20 with a game in front). No device gets the question now. Moonlight's list has a "PS5
+  Screen" per profile the device may play as, with the profile's picture and name, and a stream started from one plays
+  as that profile, seated by the host as a device with its own profiles always was. A profile in use, by a controller
+  in the room or by another device, carries a red **Spectator only** badge, and a stream started from it only watches:
+  the console says so, and the player leaves it and picks another.
+  - **Only these profiles:** a card per ticked profile, in place of the one "PS5 Screen", next to the games. The host
+    refuses the one without a profile for such a device, also by an ID a client kept. Further controllers, and a game
+    started from the list, join as the next ticked profile that is free, as before, and switching profile works as before.
+  - **Can choose freely**, and a device not set yet: a card per profile of the console and nothing else, so games are
+    started from the console's home screen. A further controller of such a device doesn't join, as the card names one
+    profile. A Quick Play guest, which needed the question, can't be added for now.
+  - A device's keyboard and mouse are its own for every device now, in the profile its first controller plays as: the
+    console's shared ones belong to no profile, and the console asks who uses them too.
+- **Choosing "Can choose freely" on the web page asks whether you trust the device**, and saving it marks the device
+  Trusted. A no goes back to **Only these profiles** with what was ticked. The profiles to tick show only under **Only
+  these profiles**.
+
+### Fixed
+
+- **The console could ask "Who's using this controller?" for a controller the host was seating in a profile**, most of
+  all for the first one after the host started, also in 0.7.0 for a device with profiles of its own. The host binds a new
+  controller to its profile right after adding it, and the login manager asks about one it finds without a profile a
+  few milliseconds later. The first bind also loaded the system library for it, which took 5 ms (10.20): the question
+  came up, and whoever answered it could pick any profile and was signed in as it. The library is loaded when the host
+  starts now. And as the host can't see whether the console asks, a controller whose bind answers later than 2 ms after
+  its add is taken off again at once and added anew, once; late twice, it stays off until the next press. That is in
+  time: the question only comes up 60 to 95 ms after the add, never did for a controller gone after 8 ms, and one that
+  was up went 10 to 20 ms after its controller (`pad_race_probe`, 10.20). The same for a device's own keyboard and mouse.
+
 ## 0.7.0 (2026-11-30)
 
 Tried on a PS5 Pro with 10.20 and on a PS5 with 13.00, with test clients on "PS5 Screen" and a demo title
