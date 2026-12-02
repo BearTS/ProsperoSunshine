@@ -118,9 +118,10 @@ on, and the device stays paired and can connect again.
 
 ## Streaming
 
-Start **"PS5 Screen"** in Moonlight to stream what the console shows, or pick a game to start it as well. The first time, the
-console asks **"Who's using this controller?"** inside the stream; answer it with your Moonlight controller. A device given
-its own profiles doesn't get the question ([Profiles per device](#profiles-per-device)).
+Start **"PS5 Screen"** in Moonlight to stream what the console shows, or pick a game to start it as well. Moonlight lists
+one "PS5 Screen" per console profile, with its picture and name: the one you start is the profile you play as
+([Profiles per device](#profiles-per-device)). The console's own question, "Who's using this controller?", doesn't come
+up in a stream: whoever answered it could pick a profile someone is playing as, and the console then takes it from them.
 
 By default the host never closes a game, because that could lose unsaved progress. Quitting in Moonlight ends the stream, and
 the game keeps running on the console. If another game is open, in front or behind the settings app, picking a game fails
@@ -149,9 +150,10 @@ once: Menu alone is Options at once. A DualSense or DualShock 4 on the client se
 on an Xbox Series controller's Share button, that is the touchpad click too; Moonlight for Windows doesn't, as Windows
 keeps it for the Game Bar.
 
-**Several controllers on one device:** every controller on a Moonlight client is a player of its own. The host's first
-controller plays as the console's user, and for each further one the console asks "Who's using this controller?" once it
-is first used (on a device with its own profiles, it joins as the next one instead): a controller the client announces but never uses (Steam Input's virtual one next to the real one, the
+**Several controllers on one device:** every controller on a Moonlight client is a player of its own. The first one
+plays as the profile picked in Moonlight, and each further one joins as the next of the device's own profiles once it
+is first used (a device that can choose freely has none for it: give a device you play on with two controllers its
+profiles): a controller the client announces but never uses (Steam Input's virtual one next to the real one, the
 on-screen controls) doesn't appear on the console at all. Two people on one PC need one
 Moonlight with both controllers connected, not two clients. Measured here with the test client (two pads on one device),
 and a contributor played with two controllers on one Moonlight client on 10.20.
@@ -228,11 +230,15 @@ Each paired device can be given the console profiles it plays as. Lend the conso
 profile, with their own saves, and nobody at their place can load, overwrite or delete yours. The [web page](#web-page) asks
 right after pairing, and **Devices** changes it later; the app only says that it is set there.
 
-- **Only these profiles:** each controller of the device joins as the next of its profiles that is free, and the console
-  doesn't ask "Who's using this controller?". The host signs the profile in if needed, and the console shows "<profile>
-  joined the party". A profile isn't free while another controller of the host plays as it, of any device, or while
-  someone signed it in on the console, as a controller in the room may play as it: sign it out there first. A controller
-  beyond the device's profiles doesn't join, and the console says why.
+- **Only these profiles:** Moonlight shows a "PS5 Screen" for each of the device's profiles, in place of the one without
+  a profile, next to the games. The stream's first controller plays as the one picked; in a game started from the list,
+  and for every further controller, each joins as the next of its profiles that is free. The console doesn't ask "Who's
+  using this controller?". The host signs the profile in if needed, and the console shows "<profile> joined the party".
+  A profile isn't free while another controller of the host plays as it, of any device, or while someone signed it in
+  on the console, as a controller in the room may play as it: sign it out there first. Its "PS5 Screen" then carries a
+  red **Spectator only** badge, and a stream started from it only watches: the console says so, and the player leaves
+  the stream and picks another profile. A controller beyond the device's profiles doesn't join, and the console says
+  why.
   - With a controller, the device's keyboard and mouse are its own, in the profile that controller plays as: they type
     into text fields as that profile, and the console doesn't ask who uses them.
   - Without one, they play as a controller of their own ([Keyboard and mouse as a controller](#keyboard-and-mouse-as-a-controller)).
@@ -241,11 +247,15 @@ right after pairing, and **Devices** changes it later; the app only says that it
 - **Watching only:** with none ticked, Devices marks the device **Spectator**. It streams but doesn't play: the console
   shows "<device> joined as a spectator", and its controllers, keyboard and mouse don't join. Give it a profile while it
   streams and the console tells it at once; its next press joins as it, without reconnecting.
-- **Can choose freely** (marked Risky): as before, the console asks and any profile can be picked, yours too. Devices
-  paired before profiles start like this, so nothing changes until you choose. Overview warns about them; **Don't show
-  again** stops it for those devices, and Devices still marks them Risky. Tap a device's badge in **Devices** for why it
-  is risky and **I trust this device**: it then shows **Trusted**, the notice leaves it out, and its badge has **Stop
-  trusting**.
+- **Can choose freely** (marked Risky): any profile can be picked, yours too. Moonlight's list is then one "PS5 Screen"
+  per profile of the console and nothing else: the device plays as the one it starts, the same way as above, and starts
+  its games from the console's home screen. A profile in use carries **Spectator only**. A further controller of such a
+  device has no profile and doesn't join, and there is none to switch to: to play as another, leave the stream and pick
+  it. Choosing this asks whether you trust the device, and saving it marks the device **Trusted**; a no goes back to
+  **Only these profiles** with what was ticked. Devices paired before profiles, and those not set yet, work like this
+  too. Overview warns about the ones you haven't trusted; **Don't show again** stops it for those devices, and Devices
+  still marks them Risky. Tap a device's badge in **Devices** for why it is risky and **I trust this device**: it then
+  shows **Trusted**, the notice leaves it out, and its badge has **Stop trusting**.
 
 **Switching profile:** a player on a device with more than one profile switches to its next free one with
 **Ctrl+Backspace** on a keyboard, or by holding **L1+L2+R1+R2** for two seconds on a controller. The console shows "<old>
@@ -297,8 +307,8 @@ On a device with profiles of its own:
 
 Until you choose (the default), everything goes as before: the host's controller has PS and Create (every controller with
 **PS for all players**), and every device gets "PS5 Screen". Choosing no profile closes the menus to all of them. Devices
-that can choose freely keep the host's rule either way, as which profile the console seated their controllers in isn't
-known. A change counts within a second, also during a stream. Devices shows "(menus)" after a device's profiles that
+that can choose freely keep the host's rule either way, as they may pick any profile, also one that reaches the menus.
+A change counts within a second, also during a stream. Devices shows "(menus)" after a device's profiles that
 reach them. The choice lives in `/data/prosperosunshine/menu_profiles.txt`; while it is there but can't be read, no profile
 reaches the menus.
 
@@ -328,8 +338,8 @@ A device without a controller plays with its keyboard and mouse: they become a c
 other. If you already play with keyboard and mouse on a PC, it should feel familiar: W A S D move, the mouse turns the
 camera, the mouse buttons are the triggers, Esc pauses. The controller appears with the first key or mouse button that is
 one of its buttons; moving the mouse or turning the wheel alone doesn't add it, so someone who only watches takes no player
-slot. Like any controller, it plays as the console's user if its device is the host (see above), and otherwise the
-console asks "Who's using this controller?".
+slot. Like any controller, it plays as a profile of its device: the one picked in Moonlight, or the next of the
+device's own.
 
 | Keys (every profile) | Controller |
 |---|---|
@@ -571,9 +581,10 @@ If you try it from outside, an issue with `sunshine.log` and what happened helps
   ranges, a further device joins the one with its codec and dynamic range and gets that channel's mode, and one whose
   Moonlight still asks for another dynamic range is refused with a message; one set to H.264 can't join while both run
   HEVC. A device asking for more than 1080p gets 1080p on the second channel. A stream that joined keeps the mode when the
-  device holding the channel leaves. A contributor played with four players on 10.20. Each controller is new
-  to the console, which asks "Who's using this controller?": pick a user, or Add User and then Quick Play for a guest. Every
-  controller after the first is asked this way, also a second one on the same client, when it is first used. The console sends one copy of the
+  device holding the channel leaves. A contributor played with four players on 10.20. Each device's
+  controller plays as the profile picked in Moonlight for its stream, and a further one on the same client as the next of
+  that device's own profiles ([Profiles per device](#profiles-per-device)); the console asks nobody who uses a
+  controller, so a Quick Play guest can't be added for now. The console sends one copy of the
   stream per player, so a friend over the internet doubles its upload. While another device streams, quitting the app in
   Moonlight ends only your own stream; the last one to quit ends the app. A new stream from the same device replaces its
   old one. Measured here on 13.00 with the test client and a guest.
