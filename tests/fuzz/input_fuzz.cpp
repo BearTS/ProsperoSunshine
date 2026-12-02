@@ -219,7 +219,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             }
             for (const uint32_t u : host.kept) FUZZ_CHECK(!host.signed_in_by_host(u));
         }
-        (void)kbm_route(in.ConsumeBool(), in.ConsumeBool(), in.ConsumeBool(), in.ConsumeBool());
+        (void)kbm_route(in.ConsumeBool(), in.ConsumeBool(), in.ConsumeBool());
     }
     return 0;
 }

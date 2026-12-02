@@ -96,11 +96,10 @@ bool input_from_client() { return input_owner && *input_owner; }
 
 // Which keyboard and mouse on the console the input this thread passes on gets: the one rule, asked only by the seven
 // ways in below (they get null and drop the input).
-// - A device that can choose any profile (or not set yet): the shared ones, as the console's own, as before profiles.
-// - A device with its own profiles: its own, seated in the profile its first controller plays as. The console doesn't ask
-//   "Who's using this keyboard?" (or mouse), so nobody picks another profile with them, and the player types into text
-//   fields as that profile. None while it has no controller seated: a spectator, or one whose keyboard and mouse play as a
-//   controller of their own (keyboard_pad, which takes them before they get here).
+// - A stream's device, whatever its profiles: its own, seated in the profile its first controller plays as. The console
+//   doesn't ask "Who's using this keyboard?" (or mouse), so nobody picks another profile with them, and the player types
+//   into text fields as that profile. None while it has no controller seated: a spectator, or one whose keyboard and mouse
+//   play as a controller of their own (keyboard_pad, which takes them before they get here).
 // - Input without a stream behind it (Sunshine releasing what a stream held; its nudge of the pointer at a stream's start)
 //   may only release, on the shared ones: a device's own ones release everything when they go. Sunshine's key repeat and
 //   its delayed left button run on its task pool but carry their stream (patch 0022).
@@ -123,17 +122,16 @@ static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0) {
         cached_cert = cert;
         cached_at = now;
     }
-    const bool limited = !cert.empty() && cached_set && !cached_set->free;
     uint32_t user = 0;
     int first = -1;  // the device's first pad
-    for (int nr = 0; limited && nr < MAX_GAMEPADS && !user; ++nr)
+    for (int nr = 0; !cert.empty() && nr < MAX_GAMEPADS && !user; ++nr)
         if (input.pads[nr] && input.owner[nr] == cert) {
             user = input.seat[nr];
             first = nr;
         }
-    const auto route = prospero::kbm_route(!cert.empty(), release, limited, user != 0);
+    const auto route = prospero::kbm_route(!cert.empty(), release, user != 0);
     if (route == prospero::KbmRoute::shared) return &input.shared;
-    if (!limited) return nullptr;
+    if (cert.empty()) return nullptr;
     const auto menus = route == prospero::KbmRoute::own
                            ? prospero::kbm_menus(prospero::menu_access(cached_menus, cached_set, user), input.game_in_front,
                                                  release, prospero::opens_console_menu(prospero::vk_usage(vk)))

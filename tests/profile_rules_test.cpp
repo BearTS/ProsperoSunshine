@@ -142,16 +142,14 @@ int main() {
     }
 
     // Keyboard and mouse: without a stream behind it, only a release, and only on the shared devices.
-    assert(kbm_route(false, false, false, false) == KbmRoute::none);
-    assert(kbm_route(false, false, true, true) == KbmRoute::none);
-    assert(kbm_route(false, true, true, true) == KbmRoute::shared);
-    // A device that can choose any profile: the shared devices.
-    assert(kbm_route(true, false, false, false) == KbmRoute::shared);
-    assert(kbm_route(true, true, false, false) == KbmRoute::shared);
-    // A device with its own profiles: its own devices while a controller of it plays, else nothing.
-    assert(kbm_route(true, false, true, true) == KbmRoute::own);
-    assert(kbm_route(true, true, true, true) == KbmRoute::own);
-    assert(kbm_route(true, false, true, false) == KbmRoute::none);
-    assert(kbm_route(true, true, true, false) == KbmRoute::none);
+    assert(kbm_route(false, false, false) == KbmRoute::none);
+    assert(kbm_route(false, false, true) == KbmRoute::none);
+    assert(kbm_route(false, true, true) == KbmRoute::shared);
+    // A stream's device, whatever its profiles: its own devices while a controller of it plays, else nothing. Never the
+    // shared ones, which the console would ask about.
+    assert(kbm_route(true, false, true) == KbmRoute::own);
+    assert(kbm_route(true, true, true) == KbmRoute::own);
+    assert(kbm_route(true, false, false) == KbmRoute::none);
+    assert(kbm_route(true, true, false) == KbmRoute::none);
     return 0;
 }

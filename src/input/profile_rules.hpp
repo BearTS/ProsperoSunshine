@@ -213,11 +213,10 @@ enum class KbmRoute { shared, own, none };
 
 // from_session: the input comes from a stream (patch 0022 says whose). Without one it is Sunshine letting go of what it
 // held when a stream ended: that may only release, and only on the shared devices, as the device's own ones go with it.
-// A device that can choose any profile uses the shared devices. A device with its own profiles uses its own, seated where
-// its first controller plays, and nothing while no controller of it plays.
-inline KbmRoute kbm_route(bool from_session, bool release, bool limited, bool seated) {
+// A stream's device uses its own, seated where its first controller plays, and nothing while no controller of it plays:
+// the shared ones belong to no profile, and the console would ask who uses them and let anyone pick, as for a controller.
+inline KbmRoute kbm_route(bool from_session, bool release, bool seated) {
     if (!from_session) return release ? KbmRoute::shared : KbmRoute::none;
-    if (!limited) return KbmRoute::shared;
     return seated ? KbmRoute::own : KbmRoute::none;
 }
 
