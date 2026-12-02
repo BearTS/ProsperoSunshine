@@ -45,10 +45,11 @@ src/sunshine/audio_ps5.cpp|if (const auto line = hub_.meter.line(now, static_cas
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(info) << "PS5 virtual "sv << what << " of a device's profile seated ("sv << text << ')';
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(info) << "PS5 virtual keyboard attached"sv << (kbm.user ? " in its device's profile"sv : ""sv);
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(info) << "PS5 virtual mouse attached"sv << (kbm.user ? " in its device's profile"sv : ""sv);
-src/sunshine/input_seats_ps5.cpp|BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " attached in its device's profile"sv << (host ? " as the host's controller"sv : ""sv) << " (bound after "sv << bind_ms << " ms)"sv;
+src/sunshine/input_seats_ps5.cpp|BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " attached in its device's profile"sv << (host ? " as the host's controller"sv : ""sv) << " (added in "sv << add_us << " us, bound "sv << bind_us << " us later)"sv;
 src/sunshine/input_seats_ps5.cpp|BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " not added: "sv << reason;
 src/sunshine/input_ps5.cpp|BOOST_LOG(info) << (raw->user ? "PS5 input: virtual pads ready"sv : "PS5 input: no user for virtual pads"sv);
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(warning) << "PS5 virtual "sv << what << " of a device's profile not seated ("sv << rc << "), so it was removed"sv;
+src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(warning) << "PS5 virtual "sv << what << " of a device's profile: its bind answered "sv << std::chrono::duration_cast<std::chrono::microseconds>(took).count() << " us after it was added, by when the console may ask who uses it; it was taken off again"sv;
 src/sunshine/platform_ps5.cpp|void trace_call(const std::string &what) { ps_diag_trace("%s\n", what.c_str()); } std::unique_ptr<deinit_t> enable_socket_qos(uintptr_t, boost::asio::ip::address &, uint16_t, qos_data_type_e, bool) { return nullptr;
 src/web/web_server.cpp|BOOST_LOG(error) << "Web page could not start: "sv << e.what();
 src/web/web_server.cpp|BOOST_LOG(error) << "Web page failed on port "sv << port << ": "sv << e.what();

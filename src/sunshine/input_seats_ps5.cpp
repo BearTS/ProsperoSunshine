@@ -167,6 +167,52 @@ bool card_in_use(const input_raw_t &input, int nr) {
         if (input.card_in_use[m] && input.owner[m] == input.owner[nr] && input.picked[m] == input.picked[nr]) return true;
     return false;
 }
+
+// A pad added and seated in its profile.
+struct seated_t {
+    enum what_t { ok, open_failed, bind_failed, late } what = ok;
+    int rc = 0;             // the system's error: the add's (open_failed) or the bind's (bind_failed)
+    long long add_us = 0;   // how long the add took
+    long long bind_us = 0;  // from the add's return to the bind's answer
+};
+
+// Adds a pad and binds it to the profile at once, before the login manager looks at it. With a bind that failed or
+// didn't answer within seat_in_time of the add's return, the pad goes off again right away: left on the console it would
+// get the console's question, or may have it already. The add itself may take a few milliseconds while another stream
+// runs (2 to 4 ms seen on 10.20); the bus only announces the pad once it is added, so that time doesn't count.
+seated_t open_seated(uint32_t user, ps_pad *&pad) {
+    using std::chrono::duration_cast, std::chrono::microseconds, std::chrono::steady_clock;
+    settle_bus();
+    const auto start = steady_clock::now();
+    if (const int rc = ps_pad_open(user, &pad); rc) {
+        pad = nullptr;
+        return {seated_t::open_failed, rc, 0, 0};
+    }
+    const auto added = steady_clock::now();
+    const int rc = ps_profile_bind(ps_pad_device_id(pad), user);
+    const auto bound = steady_clock::now();
+    const auto add_us = duration_cast<microseconds>(added - start).count();
+    const auto bind_us = duration_cast<microseconds>(bound - added).count();
+    if (rc == 0 && bound - added < seat_in_time) return {seated_t::ok, 0, add_us, bind_us};
+    ps_pad_close(pad);
+    removed_device();
+    pad = nullptr;
+    return {rc ? seated_t::bind_failed : seated_t::late, rc, add_us, bind_us};
+}
+
+// open_seated, and once more for a bind that came late: the bus has settled by then (settle_bus). A pad late twice stays
+// off the console, and its slot tries again at its next press.
+seated_t seat_pad(int nr, uint32_t user, ps_pad *&pad) {
+    seated_t seated = open_seated(user, pad);
+    if (seated.what != seated_t::late) return seated;
+    BOOST_LOG(warning) << "PS5 virtual pad "sv << nr << ": its bind answered "sv << seated.bind_us
+                       << " us after it was added, by when the console may ask who uses it; it was taken off again and is added anew"sv;
+    seated = open_seated(user, pad);
+    if (seated.what == seated_t::late)
+        BOOST_LOG(warning) << "PS5 virtual pad "sv << nr << ": its bind answered late again ("sv << seated.bind_us
+                           << " us); it stays off the console"sv;
+    return seated;
+}
 }  // namespace
 
 // A device that may only watch hears so as its stream starts, not at its first press: it has no profile to play as (a
@@ -599,27 +645,25 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
             tell("every profile of its device is taken"sv, who + " has no profile left for another controller");
         return pad_open::watching;
     }
-    settle_bus();
-    if (const int rc = ps_pad_open(user, &pad); rc) {
+    // Added and bound at once: the console decides whether to ask about a new pad a few milliseconds after it is added.
+    const seated_t seated = seat_pad(nr, user, pad);
+    if (seated.what == seated_t::open_failed) {
+        const int rc = seated.rc;
         BOOST_LOG(error) << "PS5 virtual pad "sv << nr << " failed: "sv << rc;
-        pad = nullptr;
         release_profile(input, user);
         return pad_open::failed;
     }
-    // At once: the console decides whether to ask about a new pad a few milliseconds after it is added.
-    const auto bind_start = std::chrono::steady_clock::now();
-    const int bind_rc = ps_profile_bind(ps_pad_device_id(pad), user);
-    const auto bind_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - bind_start).count();
-    if (bind_rc) {
-        // Left open, the pad would get the console's question, which no device must: it goes again.
-        BOOST_LOG(warning) << "PS5 virtual pad "sv << nr << ": seating it in its profile failed ("sv << bind_rc << " after "sv
-                           << bind_ms << " ms), so it was not added"sv;
-        ps_pad_close(pad);
-        removed_device();
-        pad = nullptr;
+    const int bind_rc = seated.rc;
+    const auto add_us = seated.add_us, bind_us = seated.bind_us;
+    const auto bind_ms = bind_us / 1000;
+    if (seated.what != seated_t::ok) {
+        // The pad is off again (open_seated). A bind that only came late was said there.
+        if (seated.what == seated_t::bind_failed)
+            BOOST_LOG(warning) << "PS5 virtual pad "sv << nr << ": seating it in its profile failed ("sv << bind_rc << " after "sv
+                               << bind_ms << " ms), so it was not added"sv;
         release_profile(input, user);
         // It watches until a press tries again (at most once a second), and hears why at most once every
-        // switch_cooldown: right after the host restarts, every try fails until libSceMbus is up.
+        // switch_cooldown.
         if (const auto now = std::chrono::steady_clock::now(); now - input.watch_told[nr] >= prospero::switch_cooldown) {
             input.watch_told[nr] = now;
             ps_notify((who + "'s controller couldn't join as " + profile_name(user) + ". Press a button to try again").c_str());
@@ -629,7 +673,7 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
     input.seat[nr] = user;
     input.host_profiles.seat(user);  // a kept profile is the host's again
     BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " attached in its device's profile"sv << (host ? " as the host's controller"sv : ""sv)
-                    << " (bound after "sv << bind_ms << " ms)"sv;
+                    << " (added in "sv << add_us << " us, bound "sv << bind_us << " us later)"sv;
     // With more profiles to switch to, the notification tells how, so nobody has to have read the web page's help.
     const auto set = profiles_of(device.uuid);
     const bool can_switch = set && set->users.size() > 1;
@@ -689,22 +733,11 @@ static bool switch_seat(input_raw_t &input, int nr, std::size_t &round) {
     input.unseated_since[nr] = {};  // what the bus said of the pad in its old profile
     input.unseated_told[nr] = false;
     uint32_t seated = next;
-    settle_bus();
-    if (ps_pad_open(next, &input.pads[nr]) != 0 || ps_profile_bind(ps_pad_device_id(input.pads[nr]), next) != 0) {
+    // Added and bound in time or not at all, as a new pad is (seat_pad): the pad is off the console when it fails.
+    if (seat_pad(nr, next, input.pads[nr]).what != seated_t::ok) {
         BOOST_LOG(error) << "PS5 virtual pad "sv << nr << ": the switch failed, back to its profile"sv;
-        if (input.pads[nr]) {
-            ps_pad_close(input.pads[nr]);
-            removed_device();
-        }
-        input.pads[nr] = nullptr;
         seated = current;
-        settle_bus();
-        if (ps_pad_open(current, &input.pads[nr]) != 0 || ps_profile_bind(ps_pad_device_id(input.pads[nr]), current) != 0) {
-            if (input.pads[nr]) {
-                ps_pad_close(input.pads[nr]);
-                removed_device();
-            }
-            input.pads[nr] = nullptr;
+        if (seat_pad(nr, current, input.pads[nr]).what != seated_t::ok) {
             input.roles.detach(nr);
             // The slot waits as a released one does (prospero::pad_lost): a press after letting go of the switch adds the
             // controller again, in the profile it gets then. Without it, nothing brought it back for the rest of the stream.

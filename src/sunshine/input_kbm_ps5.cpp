@@ -171,12 +171,23 @@ static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0) {
 // Seats a keyboard or mouse of a device's own in its profile right after adding it, as open_pad does a pad. The bus
 // knows them by the add handle with the device type above it, type << 48: 3 for a keyboard (0x3000000660100 in the login
 // manager's log), 4 for a mouse (0x4000000670000). The bare handle is the fallback. False leaves it unseated: the
-// caller removes it. Returns the bus id it was seated by, 0 if none.
-static uint64_t seat_kbm_device(uint32_t handle, uint32_t user, const char *what, uint64_t type) {
+// caller removes it. Returns the bus id it was seated by, 0 if none. It is called right after the device's add: a bind
+// that answers later than seat_in_time after that may have come after the console decided to ask who uses the device,
+// so it counts as none too, with `late` set, and the device's next use adds it anew.
+static uint64_t seat_kbm_device(uint32_t handle, uint32_t user, const char *what, uint64_t type, bool &late) {
+    const auto added = std::chrono::steady_clock::now();
     const uint64_t forms[] = {handle | (type << 48), handle};
     int rc = 0;
+    late = false;
     for (const uint64_t device : forms) {
         rc = ps_profile_bind(device, user);
+        if (const auto took = std::chrono::steady_clock::now() - added; rc == 0 && took >= seat_in_time) {
+            late = true;
+            BOOST_LOG(warning) << "PS5 virtual "sv << what << " of a device's profile: its bind answered "sv
+                               << std::chrono::duration_cast<std::chrono::microseconds>(took).count()
+                               << " us after it was added, by when the console may ask who uses it; it was taken off again"sv;
+            return 0;
+        }
         if (rc == 0) {
             char text[64];
             std::snprintf(text, sizeof text, "handle %#x, bound as %#llx", handle, static_cast<unsigned long long>(device));
@@ -193,14 +204,15 @@ static ps_keyboard *keyboard_of(input_raw_t &input, kbm_t &kbm, bool release) {
     if (release) return kbm.keyboard;
     if (!kbm.keyboard && !kbm.keyboard_failed) {
         if (kbm.user) settle_bus();
+        bool late = false;
         if (const int rc = ps_keyboard_open(kbm.user ? kbm.user : input.user, &kbm.keyboard); rc) {
             BOOST_LOG(error) << "PS5 virtual keyboard failed: "sv << rc;
             kbm.keyboard_failed = true;
-        } else if (kbm.user && !(kbm.keyboard_bus = seat_kbm_device(ps_keyboard_device_id(kbm.keyboard), kbm.user, "keyboard", 3))) {
+        } else if (kbm.user && !(kbm.keyboard_bus = seat_kbm_device(ps_keyboard_device_id(kbm.keyboard), kbm.user, "keyboard", 3, late))) {
             ps_keyboard_close(kbm.keyboard);
             removed_device();
             kbm.keyboard = nullptr;
-            kbm.keyboard_failed = true;
+            kbm.keyboard_failed = !late;  // one only bound late is added anew at its next use
         } else {
             BOOST_LOG(info) << "PS5 virtual keyboard attached"sv << (kbm.user ? " in its device's profile"sv : ""sv);
             std::this_thread::sleep_for(device_settle);
@@ -229,14 +241,15 @@ static ps_mouse *mouse_of(input_raw_t &input, kbm_t &kbm, bool release) {
     if (release) return kbm.mouse;
     if (!kbm.mouse && !kbm.mouse_failed) {
         if (kbm.user) settle_bus();
+        bool late = false;
         if (const int rc = ps_mouse_open(kbm.user ? kbm.user : input.user, &kbm.mouse); rc) {
             BOOST_LOG(error) << "PS5 virtual mouse failed: "sv << rc;
             kbm.mouse_failed = true;
-        } else if (kbm.user && !(kbm.mouse_bus = seat_kbm_device(ps_mouse_device_id(kbm.mouse), kbm.user, "mouse", 4))) {
+        } else if (kbm.user && !(kbm.mouse_bus = seat_kbm_device(ps_mouse_device_id(kbm.mouse), kbm.user, "mouse", 4, late))) {
             ps_mouse_close(kbm.mouse);
             removed_device();
             kbm.mouse = nullptr;
-            kbm.mouse_failed = true;
+            kbm.mouse_failed = !late;  // one only bound late is added anew at its next use
         } else {
             BOOST_LOG(info) << "PS5 virtual mouse attached"sv << (kbm.user ? " in its device's profile"sv : ""sv);
             std::this_thread::sleep_for(device_settle);

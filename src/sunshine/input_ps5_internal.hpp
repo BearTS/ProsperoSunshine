@@ -208,6 +208,14 @@ void set_motors(input_raw_t &input, int nr, uint8_t large, uint8_t small);
 void set_triggers(input_raw_t &input, int nr, const prospero::TriggerBlock &block);
 void removed_device();
 void settle_bus();
+// How long after its add returned a device's bind to its profile may answer and still count as in time. The login manager
+// looks at a new device a few milliseconds after it is added and asks who uses one it finds without a profile; a bind
+// after that look doesn't take the question back (10.20, 2026-12-02: a pad bound 5 ms after its add was asked about,
+// those bound within a millisecond never were). The host can't see whether the console asks, so a device bound later
+// than this goes off again at once and is added anew. That is in time: the question only comes up 60 to 95 ms after the
+// add, for a pad gone 8 ms after its add it never did, and one that was up went 10 to 20 ms after its pad
+// (pad_race_probe, 10.20). Not measured for a keyboard or a mouse, which the login manager asks about the same way.
+constexpr auto seat_in_time = std::chrono::milliseconds(2);
 extern std::mutex live_input_mutex;
 extern input_raw_t *live_input;
 
