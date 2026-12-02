@@ -220,6 +220,7 @@ void sign_out_due(input_raw_t &input);
 void keep_owners(input_raw_t &input);
 void close_welcome(input_raw_t &input);
 pad_open add_pad(input_raw_t &input, int nr, bool host);
+uint32_t bench_pad(input_raw_t &input, int nr);
 void check_seat_switches(input_raw_t &input);
 
 // input_pads_ps5.cpp

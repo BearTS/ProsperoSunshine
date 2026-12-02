@@ -739,6 +739,27 @@ void check_seat_switches(input_raw_t &input) {
     }
 }
 
+// Takes a pad off the console and leaves its slot as one that only watches: a press adds the controller anew, in the
+// profile it gets then. The profile it sat in is signed out in a while if the host signed it in and no pad sits in it
+// (release_profile). Returns that profile. Caller holds input.mutex.
+uint32_t bench_pad(input_raw_t &input, int nr) {
+    const uint32_t seated = input.seat[nr];
+    set_motors(input, nr, 0, 0);
+    set_triggers(input, nr, prospero::triggers_off);
+    ps_pad_close(input.pads[nr]);  // sends a neutral state before removal
+    removed_device();
+    input.pads[nr] = nullptr;
+    input.seat[nr] = 0;
+    input.roles.detach(nr);
+    forget_pad_state(input, nr);
+    input.switch_since[nr] = {};
+    input.switch_done[nr] = false;
+    input.waiting[nr] = input.spectating[nr] = true;
+    input.watch_tried[nr] = input.watch_told[nr] = {};
+    release_profile(input, seated);
+    return seated;
+}
+
 // A paired device's profiles changed: each of its controllers sitting in a profile it no longer has leaves it, and waits
 // as one that only watches until a press joins it as a profile the device still has. The stream goes on. More profiles,
 // or a free choice, take nothing away. A pad the console's question seated (its device could choose freely) leaves too
@@ -758,25 +779,13 @@ void profiles_changed(const std::string &cert, const std::vector<uint32_t> &adde
         if (!input.pads[nr] || input.owner[nr] != cert) continue;
         const uint32_t seated = input.seat[nr];
         if (seated && std::find(set->users.begin(), set->users.end(), seated) != set->users.end()) continue;
-        set_motors(input, nr, 0, 0);
-        set_triggers(input, nr, prospero::triggers_off);
-        ps_pad_close(input.pads[nr]);  // sends a neutral state before removal
-        removed_device();
-        input.pads[nr] = nullptr;
-        input.seat[nr] = 0;
-        input.roles.detach(nr);
-        forget_pad_state(input, nr);
-        input.switch_since[nr] = {};
-        input.switch_done[nr] = false;
-        input.waiting[nr] = input.spectating[nr] = true;
-        input.watch_tried[nr] = input.watch_told[nr] = {};
+        bench_pad(input, nr);
         const bool other = std::any_of(set->users.begin(), set->users.end(), [&](uint32_t user) { return !seat_taken(input, nr, user); });
         BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " left the profile its device no longer has; it watches until a press"sv
                         << (other ? " joins it as another"sv : ""sv);
         ps_notify(((seated ? who + " can no longer play as " + profile_name(seated) : who + "'s profiles changed") +
                    (other ? ". Press a button to join as another of its profiles" : ": it watches now"))
                       .c_str());
-        release_profile(input, seated);
         benched = true;
     }
     // A device streaming now hears at once about profiles it got, not only at its next press: a spectator that it may
