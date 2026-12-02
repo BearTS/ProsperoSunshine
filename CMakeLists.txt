@@ -140,6 +140,14 @@ if(EXISTS "${PROSPERO_DEPS}/include/boost" AND EXISTS "${PROSPERO_DEPS}/lib/liba
     string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," COVER_BYTES "${COVER_HEX}")
     file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/cover_png.cpp" CONTENT
         "// Generated from assets/ps5_screen.png by CMakeLists.txt\n#include <cstddef>\nextern const unsigned char prospero_cover_png[] = {@COVER_BYTES@};\nextern const std::size_t prospero_cover_png_size = sizeof prospero_cover_png;\n")
+    # Inter Regular 4.1, from extras/ttf in the official Inter release (OFL-1.1).
+    set(CARD_FONT "${CMAKE_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CARD_FONT}")
+    file(READ "${CARD_FONT}" CARD_FONT_HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," CARD_FONT_BYTES "${CARD_FONT_HEX}")
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/card_font.cpp" CONTENT
+        "#include <cstddef>\nextern const unsigned char prospero_card_font[] = {@CARD_FONT_BYTES@};\nextern const std::size_t prospero_card_font_size = sizeof prospero_card_font;\n")
+    configure_file("${CMAKE_SOURCE_DIR}/assets/fonts/Inter-LICENSE.txt" "${PROSPERO_DEPS}/licenses/inter.txt" COPYONLY)
     # The web page's files (src/web/page), embedded the same way; web_server.cpp serves them by path, each with the
     # Cache-Control in its third column. The page's own files change with the host, so a browser keeps none of them; the
     # icon (the app's icon0.png at 96 px) rarely does, and a browser may keep it for an hour, as it does a profile's picture.
@@ -189,7 +197,7 @@ extern const std::size_t prospero_web_asset_count = sizeof prospero_web_assets /
             "-DOUTPUT=${CMAKE_BINARY_DIR}/generated/relaunch_helper_elf.cpp" -DSYMBOL=prospero_relaunch_helper
             -P "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake"
         DEPENDS relaunch_helper "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake")
-    add_executable(prospero_sunshine "${CMAKE_BINARY_DIR}/generated/cover_png.cpp"
+    add_executable(prospero_sunshine "${CMAKE_BINARY_DIR}/generated/cover_png.cpp" "${CMAKE_BINARY_DIR}/generated/card_font.cpp"
         "${CMAKE_BINARY_DIR}/generated/relaunch_helper_elf.cpp"
         "${CMAKE_BINARY_DIR}/generated/web_page.cpp" src/web/web_server.cpp src/web/web_login.cpp src/web/web_report.cpp
         src/web/web_cert.cpp src/net/upnp_client.cpp
@@ -200,7 +208,8 @@ extern const std::size_t prospero_web_asset_count = sizeof prospero_web_assets /
         src/sunshine/platform_ps5.cpp src/sunshine/audio_ps5.cpp src/sunshine/input_ps5.cpp src/sunshine/input_seats_ps5.cpp
         src/sunshine/input_pads_ps5.cpp src/sunshine/input_kbm_ps5.cpp
         src/sunshine/stubs_ps5.cpp src/sunshine/self_check.cpp src/control/control_server.cpp
-        src/control/autoload_host.cpp src/control/file_bridge.cpp app/src/psapp/autoload.cpp src/apps/titles.cpp src/platform/ps5/title_launch.c
+        src/control/autoload_host.cpp src/control/file_bridge.cpp app/src/psapp/autoload.cpp src/apps/titles.cpp
+        src/apps/profile_card.cpp src/platform/ps5/title_launch.c
         src/platform/ps5/console_users.c src/platform/ps5/profile_seat.c src/platform/ps5/user_service.c
         src/platform/ps5/thread_counters.cpp)
     # Sunshine includes its own headers as "src/..." and "..."; FFmpeg's internal headers include a

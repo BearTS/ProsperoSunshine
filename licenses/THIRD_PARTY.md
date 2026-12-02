@@ -1,7 +1,8 @@
 # Third-party notices
 
 ProsperoSunshine is free software under GPL-3.0-only. It contains or statically links the following components; their
-licence texts are in `licenses/`. Versions and SHA256 of the exact sources: `deps.lock` in the source tag.
+licence texts are in `licenses/`. Source versions and SHA256 checksums are in `deps.lock`. The bundled Inter font is the
+unmodified `extras/ttf/Inter-Regular.ttf` from the [Inter 4.1 release](https://github.com/rsms/inter/releases/tag/v4.1).
 
 | Component | Licence | File in `licenses/` |
 | --- | --- | --- |
@@ -17,4 +18,6 @@ licence texts are in `licenses/`. Versions and SHA256 of the exact sources: `dep
 | Opus | BSD-3-Clause | `opus.txt` |
 | MiniUPnPc | BSD-3-Clause | `miniupnpc.txt` |
 | FFmpeg libavcodec/libavutil/libswscale | LGPL-2.1-or-later | `ffmpeg.txt` |
+| stb image and TrueType headers | MIT | `stb.txt` |
+| Inter Regular 4.1 | OFL-1.1 | `inter.txt` |
 | PS5 Payload SDK runtime (libc, libc++, libc++abi, libunwind, start files) | BSD (FreeBSD libc), Apache-2.0 with LLVM exception | `ps5-payload-sdk-runtime/` |
