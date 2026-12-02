@@ -40,12 +40,14 @@ void note_credential_restore() {
 }
 
 namespace {
-// Which paired device each session's feedback queue belongs to: stream::session::start() tells (patch 0016), and
+// Which paired device each session's feedback queue belongs to, and the profile its stream was started for (the "PS5
+// Screen" card picked in Moonlight, 0 without one): stream::session::start() tells (patches 0016 and 0053), and
 // alloc_gamepad, which only gets the queue, asks. The weak pointer lets an ended session's entry go.
 struct gamepad_owner_t {
     std::weak_ptr<void> queue;
     const void *key;
     std::string owner;
+    uint32_t picked;
 };
 std::mutex gamepad_owners_mutex;
 std::vector<gamepad_owner_t> gamepad_owners;
@@ -58,14 +60,21 @@ std::string gamepad_owner(const feedback_queue_t &queue) {
     return {};
 }
 
+uint32_t gamepad_picked(const feedback_queue_t &queue) {
+    std::lock_guard lock(gamepad_owners_mutex);
+    for (const auto &entry : gamepad_owners)
+        if (entry.key == queue.get() && !entry.queue.expired()) return entry.picked;
+    return 0;
+}
+
 static void greet_spectator(const std::string &cert);
 
-void set_gamepad_owner(const feedback_queue_t &queue, std::string_view owner) {
+void set_gamepad_owner(const feedback_queue_t &queue, std::string_view owner, uint32_t picked) {
     if (!queue) return;
     {
         std::lock_guard lock(gamepad_owners_mutex);
         std::erase_if(gamepad_owners, [&](const gamepad_owner_t &entry) { return entry.queue.expired() || entry.key == queue.get(); });
-        gamepad_owners.push_back({queue, queue.get(), std::string(owner)});
+        gamepad_owners.push_back({queue, queue.get(), std::string(owner), picked});
     }
     greet_spectator(std::string(owner));
 }

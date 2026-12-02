@@ -210,6 +210,7 @@ extern input_raw_t *live_input;
 // input_seats_ps5.cpp
 void note_credential_restore();
 std::string gamepad_owner(const feedback_queue_t &queue);
+uint32_t gamepad_picked(const feedback_queue_t &queue);
 paired_device_t paired_device(const std::string &cert);
 std::string profile_name(uint32_t user);
 std::optional<prospero::ProfileSet> profiles_of(const std::string &uuid);

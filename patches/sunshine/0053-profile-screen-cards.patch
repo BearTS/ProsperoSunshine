@@ -1,0 +1,509 @@
+ProsperoSunshine: select a screen profile per request and carry it to input
+
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index 3324f83..867ae4d 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -53,6 +53,34 @@ namespace nvhttp {
+   namespace fs = std::filesystem;
+   namespace pt = boost::property_tree;
+
++#ifdef __SCE__
++  namespace {
++    struct profile_card_choice {
++      uint32_t user = 0;
++      int game = 0;  // For a fixed device: its joined game, or the internal Home marker (1).
++    };
++
++    std::mutex profile_card_choices_mutex;
++    std::unordered_map<std::string, profile_card_choice> profile_card_choices;
++
++    profile_card_choice remembered_profile_card(const std::string &certificate) {
++      std::lock_guard lock(profile_card_choices_mutex);
++      const auto choice = profile_card_choices.find(certificate);
++      return choice == profile_card_choices.end() ? profile_card_choice {} : choice->second;
++    }
++
++    void remember_profile_card(const std::string &certificate, profile_card_choice choice) {
++      std::lock_guard lock(profile_card_choices_mutex);
++      if (choice.user) {
++        profile_card_choices[certificate] = choice;
++      } else {
++        profile_card_choices.erase(certificate);
++      }
++    }
++
++  }
++#endif
++
+   crypto::cert_chain_t cert_chain;  ///< Enabled paired-client certificates accepted by Sunshine's GameStream HTTPS server.
+
+   /**
+@@ -1519,6 +1547,18 @@ namespace nvhttp {
+     if (!view.running_game) {
+       current_appid = 0;
+     }
++    if constexpr (std::is_same_v<SunshineHTTPS, T>) {
++      if (const auto client = request_client(request)) {
++        const auto choice = remembered_profile_card(client->cert);
++        if (proc::profile_screen_client(client->cert)) {
++          current_appid = !choice.game ? proc::profile_screen_in_front(client->cert, choice.user) : 0;
++        } else if (choice.game) {
++          current_appid = proc::approved_profile_screen(client->cert, choice.user, choice.game);
++        } else if (current_appid == 1 && proc::profile_screen_replaces_generic(client->cert)) {
++          current_appid = 0;
++        }
++      }
++    }
+ #endif
+     tree.put("root.PairStatus", pair_status);
+     tree.put("root.currentgame", current_appid);
+@@ -1575,18 +1615,23 @@ namespace nvhttp {
+
+     apps.put("<xmlattr>.status_code", 200);
+
+-    for (auto &proc : proc::proc.get_apps()) {
+ #ifdef __SCE__
++    auto entries = proc::profile_screens(client->cert);
++    if (!proc::profile_screen_client(client->cert)) {
+       // An app the operator hid from devices they don't trust isn't listed for one of them.
+-      if (!proc::app_allowed(client->cert, proc)) {
+-        continue;
++      for (const auto &entry : proc::proc.get_apps()) {
++        if (proc::app_allowed(client->cert, entry)) entries.push_back(entry);
+       }
++    }
++    for (const auto &entry : entries) {
++#else
++    for (const auto &entry : proc::proc.get_apps()) {
+ #endif
+       pt::ptree app;
+
+       app.put("IsHdrSupported"s, video::active_hevc_mode >= 3 ? 1 : 0);
+-      app.put("AppTitle"s, proc.name);
+-      app.put("ID", proc.id);
++      app.put("AppTitle"s, entry.name);
++      app.put("ID", entry.id);
+
+       apps.push_back(std::make_pair("App", app));
+     }
+@@ -1641,10 +1686,21 @@ namespace nvhttp {
+     }
+
+     auto appid = util::from_view(get_arg(args, "appid"));
++    bool join_profile_screen = false;
+
+ #ifdef __SCE__
++    const bool free_profile_screen = proc::profile_screen_client(client->cert);
++    join_profile_screen = free_profile_screen || proc::is_profile_screen_id((int) appid);
++    const uint32_t selected_profile = join_profile_screen ? proc::profile_screen_user(client->cert, (int) appid) : 0;
++    const int profile_game = join_profile_screen && !free_profile_screen ? proc::profile_screen_target(client->cert, selected_profile) : 0;
++    if (join_profile_screen && (!selected_profile || (!free_profile_screen && !profile_game))) {
++      tree.put("root.resume", 0);
++      tree.put("root.<xmlattr>.status_code", 403);
++      tree.put("root.<xmlattr>.status_message", "Refresh the app list and choose a profile that can join.");
++      return;
++    }
+     // The list leaves a hidden app out, but a client may start one by its ID from a list it kept: it is refused here too.
+-    if (!proc::app_id_allowed(client->cert, (int) appid)) {
++    if (!join_profile_screen && !proc::app_id_allowed(client->cert, (int) appid)) {
+       BOOST_LOG(info) << "Launch refused: the app is hidden from devices that aren't trusted"sv;
+       tree.put("root.resume", 0);
+       tree.put("root.<xmlattr>.status_code", 403);
+@@ -1660,7 +1716,7 @@ namespace nvhttp {
+     const auto reserved = rtsp_stream::reserve_launch();
+ #endif
+     auto current_appid = proc::proc.running();
+-    if (current_appid > 0) {
++    if (current_appid > 0 && !join_profile_screen) {
+       tree.put("root.resume", 0);
+       tree.put("root.<xmlattr>.status_code", 400);
+       tree.put("root.<xmlattr>.status_message", "An app is already running on this host");
+@@ -1668,12 +1724,42 @@ namespace nvhttp {
+       return;
+     }
+
+-    host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
++#ifdef __SCE__
++    if (join_profile_screen) {
++      if ((current_appid > 1 || (!profile_game && current_appid == 1)) && !proc::app_id_allowed(client->cert, current_appid)) {
++        tree.put("root.gamesession", 0);
++        tree.put("root.<xmlattr>.status_code", 403);
++        tree.put("root.<xmlattr>.status_message", "This app is hidden on this device");
++        return;
++      }
++      if (rtsp_stream::session_count_except_cert(client->cert) > 0) {
++        const bool wants_hdr = util::from_view(get_arg(args, "hdrMode", "0")) != 0;
++        if (const auto running_hdr = video::hdr_conflict(wants_hdr)) {
++          tree.put("root.gamesession", 0);
++          tree.put("root.<xmlattr>.status_code", 409);
++          tree.put("root.<xmlattr>.status_message", *running_hdr ?
++            "Another device is streaming in HDR. Turn HDR on in Moonlight to join." :
++            "Another device is streaming without HDR. Turn HDR off in Moonlight to join.");
++          return;
++        }
++      }
++      // Only start a canonical PS5 Screen session, and only when there is no capture to join.
++      appid = current_appid > 0 ? 0 : 1;
++    }
++#endif
++    const bool no_active_sessions = rtsp_stream::session_count() == 0;
++    if (!join_profile_screen || no_active_sessions) {
++      host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
++    }
+     auto launch_session = make_launch_session(host_audio, args, *client);
++#ifdef __SCE__
++    launch_session->requested_profile = selected_profile;
++    launch_session->profile_card_game = profile_game;
++#endif
+     remember_launch_client(*launch_session, net::addr_to_normalized_string(request->remote_endpoint().address()));
+     remember_user_agent(launch_session->client_cert, request);
+
+-    if (rtsp_stream::session_count() == 0) {
++    if (no_active_sessions) {
+       // The display should be restored in case something fails as there are no other sessions.
+       revert_display_configuration = true;
+
+@@ -1706,6 +1792,14 @@ namespace nvhttp {
+       return;
+     }
+
++#ifdef __SCE__
++    if (profile_game && !proc::approved_profile_screen(client->cert, selected_profile, profile_game)) {
++      tree.put("root.gamesession", 0);
++      tree.put("root.<xmlattr>.status_code", 409);
++      tree.put("root.<xmlattr>.status_message", "The game or profile is no longer available. Refresh the app list.");
++      return;
++    }
++#endif
+     if (appid > 0) {
+       auto err = proc::proc.execute((int) appid, launch_session);
+       if (err) {
+@@ -1735,6 +1829,12 @@ namespace nvhttp {
+     );
+     tree.put("root.gamesession", 1);
+
++#ifdef __SCE__
++    remember_profile_card(client->cert, {selected_profile, profile_game});
++    if (join_profile_screen) {
++      BOOST_LOG(info) << "PS5 profile screen: launch accepted"sv;
++    }
++#endif
+     rtsp_stream::launch_session_raise(launch_session);
+
+     // Stream was started successfully, we will revert the config when the app or session terminates
+@@ -1770,18 +1870,37 @@ namespace nvhttp {
+       return;
+     }
+
++    const auto args = request->parse_query_string();
+ #ifdef __SCE__
++    if (args.find("appid"s) != std::end(args) && util::from_view(get_arg(args, "appid")) == 1 &&
++        (proc::profile_screen_client(client->cert) || proc::profile_screen_replaces_generic(client->cert))) {
++      tree.put("root.resume", 0);
++      tree.put("root.<xmlattr>.status_code", 403);
++      tree.put("root.<xmlattr>.status_message", "Choose a PS5 Screen profile card.");
++      return;
++    }
+     // From before the look at the running app until the launch is raised or the request is refused: the last stream
+     // ending in that time doesn't mark stopped the app this request found running and is about to join (rtsp.h).
+     const auto reserved = rtsp_stream::reserve_launch();
+ #endif
+     auto current_appid = proc::proc.running();
++    bool join_profile_screen = false;
+ #ifdef __SCE__
++    const auto choice = remembered_profile_card(client->cert);
++    const bool free_profile_screen = proc::profile_screen_client(client->cert);
++    join_profile_screen = free_profile_screen || choice.game != 0;
++    const int fixed_card = proc::approved_profile_screen(client->cert, choice.user, choice.game);
++    if (choice.game && !fixed_card) {
++      tree.put("root.resume", 0);
++      tree.put("root.<xmlattr>.status_code", 409);
++      tree.put("root.<xmlattr>.status_message", "The game or profile is no longer available. Refresh the app list.");
++      return;
++    }
+     if (current_appid == 0) {
+       current_appid = proc::game_left_running();
+     }
+ #endif
+-    if (current_appid == 0) {
++    if (current_appid == 0 && !join_profile_screen) {
+       tree.put("root.resume", 0);
+       tree.put("root.<xmlattr>.status_code", 503);
+       tree.put("root.<xmlattr>.status_message", "No running app to resume");
+@@ -1791,7 +1910,7 @@ namespace nvhttp {
+
+ #ifdef __SCE__
+     // Nor may such a device join a hidden app that a trusted one started.
+-    if (!proc::app_id_allowed(client->cert, current_appid)) {
++    if ((current_appid > 1 || (!fixed_card && current_appid == 1)) && !proc::app_id_allowed(client->cert, current_appid)) {
+       BOOST_LOG(info) << "Resume refused: the running app is hidden from devices that aren't trusted"sv;
+       tree.put("root.resume", 0);
+       tree.put("root.<xmlattr>.status_code", 403);
+@@ -1801,7 +1920,6 @@ namespace nvhttp {
+     }
+ #endif
+
+-    auto args = request->parse_query_string();
+     if (
+       args.find("rikey"s) == std::end(args) ||
+       args.find("rikeyid"s) == std::end(args)
+@@ -1839,6 +1957,22 @@ namespace nvhttp {
+       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
+     }
+     const auto launch_session = make_launch_session(host_audio, args, *client);
++#ifdef __SCE__
++    if (join_profile_screen) {
++      const bool matches = args.find("appid"s) == std::end(args) ||
++                           proc::profile_screen_user(client->cert, (int) util::from_view(get_arg(args, "appid"))) == choice.user;
++      if (choice.game && !matches) {
++        tree.put("root.resume", 0);
++        tree.put("root.<xmlattr>.status_code", 409);
++        tree.put("root.<xmlattr>.status_message", "Reconnect from the selected profile card.");
++        return;
++      }
++      if (matches && (fixed_card || (free_profile_screen && choice.user))) {
++        launch_session->requested_profile = choice.user;
++        launch_session->profile_card_game = choice.game;
++      }
++    }
++#endif
+     remember_launch_client(*launch_session, net::addr_to_normalized_string(request->remote_endpoint().address()));
+     remember_user_agent(launch_session->client_cert, request);
+
+@@ -1872,6 +2006,14 @@ namespace nvhttp {
+       return;
+     }
+
++#ifdef __SCE__
++    if (fixed_card && !proc::approved_profile_screen(client->cert, choice.user, choice.game)) {
++      tree.put("root.resume", 0);
++      tree.put("root.<xmlattr>.status_code", 409);
++      tree.put("root.<xmlattr>.status_message", "The game or profile is no longer available. Refresh the app list.");
++      return;
++    }
++#endif
+     tree.put("root.<xmlattr>.status_code", 200);
+     tree.put(
+       "root.sessionUrl0",
+@@ -1885,8 +2027,16 @@ namespace nvhttp {
+     tree.put("root.resume", 1);
+
+ #ifdef __SCE__
+-    // The stream ends while no app is running, so a game left in front is marked running again.
+-    proc::proc.resume_left_game();
++    if (join_profile_screen && !proc::proc.running()) {
++      // Capture the active screen without starting or adopting the console title.
++      proc::proc.execute(1, launch_session);
++    } else {
++      // The stream ends while no app is running, so a game left in front is marked running again.
++      proc::proc.resume_left_game();
++    }
++    if (join_profile_screen) {
++      BOOST_LOG(info) << "PS5 profile screen: resume accepted"sv;
++    }
+ #endif
+     rtsp_stream::launch_session_raise(launch_session);
+   }
+@@ -1919,6 +2069,8 @@ namespace nvhttp {
+     tree.put("root.<xmlattr>.status_code", 200);
+
+ #ifdef __SCE__
++    const bool quit_profile_card = remembered_profile_card(client->cert).user != 0;
++    remember_profile_card(client->cert, {});
+     // A second player: while another device streams, or is on its way to (RTSP has admitted its session, or its launch
+     // was granted), quitting ends only this device's stream, so the app and the game stay for the others. The last one
+     // to quit ends the app as before. One decision under the lock of the RTSP server's slots (rtsp.h, quit_client):
+@@ -1926,13 +2078,13 @@ namespace nvhttp {
+     // was admitted in between, and the app under it.
+     // If only another device's launch on its way kept the app, and that launch goes without a stream, the RTSP server
+     // does then what this quit would have done alone, closing the game included (patch 0051).
+-    if (!rtsp_stream::quit_client(client->cert)) {
++    if (!rtsp_stream::quit_client(client->cert, !quit_profile_card)) {
+       BOOST_LOG(info) << "Quit from one device while another streams or is about to: ending only its stream"sv;
+       return;
+     }
+     // Only here: a session's end and the host's shutdown also end the session app, and they must leave the game running.
+     // Only the device that started the game, or one trusted with every app, closes it.
+-    proc::close_game_on_quit(client->cert);
++    if (!quit_profile_card) proc::close_game_on_quit(client->cert);
+ #else
+     rtsp_stream::terminate_sessions();
+
+@@ -1964,6 +2116,24 @@ namespace nvhttp {
+     auto args = request->parse_query_string();
+     auto appid = (int) util::from_view(get_arg(args, "appid"));
+ #ifdef __SCE__
++    if (appid == 1 && proc::profile_screen_replaces_generic(client->cert)) {
++      response->write(SimpleWeb::StatusCode::client_error_not_found);
++      response->close_connection_after_response = true;
++      return;
++    }
++    if (proc::profile_screen_client(client->cert) || proc::is_profile_screen_id(appid)) {
++      const auto png = proc::profile_screen_image(client->cert, appid);
++      if (!png.empty()) {
++        SimpleWeb::CaseInsensitiveMultimap headers;
++        headers.emplace("Content-Type", "image/png");
++        headers.emplace("Cache-Control", "private, no-store");
++        response->write(SimpleWeb::StatusCode::success_ok,
++                        std::string(reinterpret_cast<const char *>(png.data()), png.size()), headers);
++        response->close_connection_after_response = true;
++        return;
++      }
++      appid = -1;
++    }
+     // A hidden app's own cover would tell a device it is hidden from that the title is installed: it gets the default one,
+     // as for an ID no app has.
+     if (!proc::app_id_allowed(client->cert, appid)) {
+diff --git a/src/platform/common.h b/src/platform/common.h
+index 7f93dfb..2f974ae 100644
+--- a/src/platform/common.h
++++ b/src/platform/common.h
+@@ -1313,7 +1313,7 @@ namespace platf {
+    * @param feedback_queue The session's feedback queue, the one alloc_gamepad later gets for its gamepads.
+    * @param owner The paired client's certificate.
+    */
+-  void set_gamepad_owner(const feedback_queue_t &feedback_queue, std::string_view owner);
++  void set_gamepad_owner(const feedback_queue_t &feedback_queue, std::string_view owner, uint32_t requested_profile);
+
+   /**
+    * @brief ProsperoSunshine: called right before a call that may hang, such as binding a stream port.
+diff --git a/src/process.h b/src/process.h
+index 0d7162f..0fb3303 100644
+--- a/src/process.h
++++ b/src/process.h
+@@ -274,6 +274,27 @@ namespace proc {
+    */
+   bool app_id_allowed(const std::string &client_cert, int app_id);
+
++  bool profile_screen_client(const std::string &client_cert);
++  /**
++   * @brief Whether exact fixed-profile cards replace the generic screen entry for this paired client.
++   * @param client_cert Certificate of the paired client.
++   * @return Whether public requests for the generic screen must be rejected.
++   */
++  bool profile_screen_replaces_generic(const std::string &client_cert);
++  bool is_profile_screen_id(int app_id);
++  /**
++   * @brief The console content this fixed-profile card is allowed to join at present.
++   * @param client_cert Certificate of the paired client.
++   * @param user Exact approved PS5 profile selected by the client.
++   * @return Foreground title's app ID, 1 for authorized Home, or 0 when unavailable.
++   */
++  int profile_screen_target(const std::string &client_cert, uint32_t user);
++  std::vector<ctx_t> profile_screens(const std::string &client_cert);
++  uint32_t profile_screen_user(const std::string &client_cert, int app_id);
++  int profile_screen_in_front(const std::string &client_cert, uint32_t user);
++  int approved_profile_screen(const std::string &client_cert, uint32_t user, int target);
++  std::vector<unsigned char> profile_screen_image(const std::string &client_cert, int app_id);
++
+   /**
+    * @brief Why the last execute() on this thread didn't start its title, for Moonlight to show (process_ps5.cpp); empty when
+    * it gave no reason. Taking it clears it.
+diff --git a/src/rtsp.cpp b/src/rtsp.cpp
+index 45ce26e..4530b16 100644
+--- a/src/rtsp.cpp
++++ b/src/rtsp.cpp
+@@ -725,14 +725,15 @@ namespace rtsp_stream {
+      * that launch go without a session and nothing else be left, end_sessions does what the quit would have done alone.
+      *
+      * @param cert The quitting client's certificate.
++     * @param close_game Whether the quit may close a console game after any pending launches.
+      * @return Whether nothing was left: the app ended, and the game is the caller's to close where the policy says so.
+      */
+-    bool quit(std::string_view cert) {
++    bool quit(std::string_view cert, bool close_game) {
+       auto ended = take_sessions([cert](stream::session_t &slot) {
+         return stream::session::client_cert(slot) == cert;
+       });
+       drop_launch_of(cert);
+-      return end_sessions(ended, cert, true, true);
++      return end_sessions(ended, cert, true, close_game);
+     }
+ #endif
+
+@@ -1121,8 +1122,8 @@ namespace rtsp_stream {
+     server.revoke(cert);
+   }
+
+-  bool quit_client(std::string_view cert) {
+-    return server.quit(cert);
++  bool quit_client(std::string_view cert, bool close_game) {
++    return server.quit(cert, close_game);
+   }
+
+   std::shared_ptr<void> reserve_launch() {
+@@ -1678,6 +1679,15 @@ namespace rtsp_stream {
+       return;
+     }
+
++#ifdef __SCE__
++    if (session.profile_card_game &&
++        !proc::approved_profile_screen(session.client_cert, session.requested_profile, session.profile_card_game)) {
++      session.held_ports.reset();
++      rtsp_server->session_clear(session.id);
++      respond(sock, session, &option, 403, "Profile or game no longer available", req->sequenceNumber, {});
++      return;
++    }
++#endif
+     auto stream_session = stream::session::alloc(config, session);
+ #ifdef __SCE__
+     if (!rtsp_server->insert(stream_session, session)) {
+diff --git a/src/rtsp.h b/src/rtsp.h
+index e82fe0a..1487cca 100644
+--- a/src/rtsp.h
++++ b/src/rtsp.h
+@@ -102,6 +102,8 @@ namespace rtsp_stream {
+     std::string rtsp_url_scheme;  ///< URL scheme selected by the RTSP SETUP flow.
+     uint32_t rtsp_iv_counter;  ///< Counter value mixed into encrypted RTSP IVs.
+     std::string client_cert;  ///< PEM certificate for the paired Moonlight client.
++    uint32_t requested_profile = 0;  ///< The PS5 profile chosen by this request, if any.
++    int profile_card_game = 0;  ///< The foreground game an approved profile card may join, or 1 for Home.
+
+     /// ProsperoSunshine: the stream's UDP ports, held open from the first SETUP until ANNOUNCE starts the session (stream::hold_ports).
+     std::shared_ptr<void> held_ports;
+@@ -163,9 +165,10 @@ namespace rtsp_stream {
+    * on its way to one, keeps the app (and the game).
+    *
+    * @param cert Certificate of the quitting client.
++   * @param close_game Whether the quit may close a console game after any pending launches.
+    * @return True when nothing was left and the app ended; the caller then closes the game where its policy says so.
+    */
+-  bool quit_client(std::string_view cert);
++  bool quit_client(std::string_view cert, bool close_game);
+
+   /**
+    * @brief Hold the session app while a /launch or /resume request is answered.
+diff --git a/src/stream.cpp b/src/stream.cpp
+index 688f70c..81d6852 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -568,6 +568,7 @@ namespace stream {
+
+     std::uint32_t launch_session_id;  ///< RTSP launch-session ID associated with this stream.
+     std::string client_cert;  ///< PEM certificate for the paired client owning the stream.
++    uint32_t requested_profile = 0;  ///< PS5 profile selected for this stream.
+     std::string input_session_id;  ///< Stable client identity used to retain input devices across resume.
+
+     safe::mail_raw_t::event_t<bool> shutdown_event;  ///< Event raised when the stream should shut down.
+@@ -2519,10 +2520,10 @@ namespace stream {
+      * @brief Start the audio, video, and control workers for a streaming session.
+      */
+     int start(session_t &session, const std::string &addr_string) {
+-      session.input = input::alloc(session.mail, session.input_session_id);
+       // The mail hands out the same queue while someone holds it: the new input's, or a resumed input's once it is rebound.
+       session.owner_queue = session.mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
+-      platf::set_gamepad_owner(session.owner_queue, session.client_cert);
++      platf::set_gamepad_owner(session.owner_queue, session.client_cert, session.requested_profile);
++      session.input = input::alloc(session.mail, session.input_session_id);
+
+       session.broadcast_ref = broadcast.ref();
+       if (!session.broadcast_ref) {
+@@ -2604,6 +2605,7 @@ namespace stream {
+       session->shutdown_event = mail->event<bool>(mail::shutdown);
+       session->launch_session_id = launch_session.id;
+       session->client_cert = launch_session.client_cert;
++      session->requested_profile = launch_session.requested_profile;
+       session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
+
+       session->config = config;

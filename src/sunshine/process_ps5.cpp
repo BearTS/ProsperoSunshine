@@ -5,10 +5,14 @@
 // running. Only with close_game_on_quit in sunshine.conf does Moonlight's Terminate App close the game the session started.
 #include "apps/app_access.hpp"
 #include "apps/launch_refusal.hpp"
+#include "apps/profile_card.hpp"
 #include "apps/quit_policy.hpp"
 #include "apps/titles.hpp"
 #include "control/device_profiles.hpp"
+#include "control/menu_access.hpp"
 #include "control/uuid_lines.hpp"
+#include "platform/ps5/console_users.h"
+#include "platform/ps5/profile_seat.h"
 #include "platform/ps5/title_launch.h"
 #include "sunshine/platform_ps5.hpp"
 #include "src/config.h"
@@ -16,6 +20,7 @@
 #include "src/nvhttp.h"
 #include "src/process.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <fstream>
 #include <mutex>
@@ -73,6 +78,49 @@ std::vector<ctx_t> all_apps() {
         apps.push_back(std::move(app));
     }
     return apps;
+}
+
+using ProfileUsers = std::array<ps_console_user, prospero::max_profiles>;
+constexpr uint32_t profile_app_namespace = 0x40000000;
+constexpr uint32_t profile_app_occupied = 0x20000000;
+constexpr uint32_t profile_app_key_mask = 0x1fffffff;
+
+int list_profile_users(ProfileUsers &users) {
+    return std::max(0, ps_console_users(users.data(), static_cast<int>(users.size())));
+}
+
+uint32_t profile_app_key(const ps_console_user &user) {
+    uint32_t hash = 2166136261u;
+    for (unsigned int shift = 0; shift < 32; shift += 8) {
+        hash = (hash ^ ((user.id >> shift) & 0xffu)) * 16777619u;
+    }
+    return hash & profile_app_key_mask;
+}
+
+int profile_app_id(const ps_console_user &user, bool busy) {
+    // Moonlight caches artwork by app ID. A change in availability needs a different cover ID.
+    const auto occupied = busy ? profile_app_occupied : 0u;
+    return static_cast<int>(profile_app_namespace | occupied | profile_app_key(user));
+}
+
+std::optional<ps_console_user> find_profile_user(int app_id) {
+    const auto flags = static_cast<uint32_t>(app_id) & ~(profile_app_occupied | profile_app_key_mask);
+    if (flags != profile_app_namespace) return std::nullopt;
+    ProfileUsers users{};
+    const int count = list_profile_users(users);
+    const uint32_t key = static_cast<uint32_t>(app_id) & profile_app_key_mask;
+    std::optional<ps_console_user> found;
+    for (int i = 0; i < count; ++i) {
+        if (profile_app_key(users[i]) != key) continue;
+        if (found) return std::nullopt;
+        found = users[i];
+    }
+    if (!found) return std::nullopt;
+    // Existing game IDs keep priority if they happen to have the same hash.
+    for (const auto &game : prospero::console_titles()) {
+        if (game.app_id == app_id) return std::nullopt;
+    }
+    return found;
 }
 
 // The settings app ends itself when this file appears. It has to go first: a title started while it is alive once blocked
@@ -315,6 +363,7 @@ void proc_t::resume_left_game() {
 // Ctrl+Alt+Shift+E, so turning the setting on is the consent. Only the device whose launch started the game, or one trusted
 // with every app, closes it (quit_policy.hpp): client_cert is the certificate of the device that sent the /cancel (patch 0028).
 void close_game_on_quit(const std::string &client_cert) {
+    if (profile_screen_client(client_cert)) return;
     if (!config::ps5.close_game_on_quit) return;
     using std::chrono::duration_cast, std::chrono::milliseconds;
     std::string game, starter;
@@ -397,11 +446,193 @@ bool trusted_with_apps(const std::string &cert) {
 }
 }  // namespace
 
+namespace {
+struct ScreenProfiles {
+    std::string uuid;
+    prospero::ProfileSet set;
+};
+
+std::optional<ScreenProfiles> screen_profiles(const std::string &cert) {
+    if (cert.empty()) return std::nullopt;
+    for (const auto &client : nvhttp::get_all_clients()) {
+        const auto uuid = client.value("uuid", "");
+        if (uuid.empty() || nvhttp::get_cert_by_uuid(uuid) != cert) continue;
+        prospero::ProfileSet free;
+        free.free = true;
+        return ScreenProfiles{uuid, prospero::DeviceProfiles(platf::appdata() / "device_profiles.txt").get(uuid).value_or(free)};
+    }
+    return std::nullopt;
+}
+
+// A profile's card is shown to a device that may play as it: all of the console's for one that can choose freely or
+// isn't set yet, its list otherwise.
+bool shows_profile(const prospero::ProfileSet &profiles, uint32_t user) {
+    return prospero::may_play_as(profiles, user);
+}
+
+// Whether the profile is one of a device's own list.
+bool lists_profile(const prospero::ProfileSet &profiles, uint32_t user) {
+    return !profiles.free && prospero::may_play_as(profiles, user);
+}
+
+std::optional<prospero::MenuProfiles> screen_menu_profiles() {
+    return prospero::read_menu_profiles(platf::appdata() / "menu_profiles.txt");
+}
+
+int fixed_screen_target(const std::string &cert, const prospero::ProfileSet &profiles) {
+    if (profiles.free || profiles.users.empty()) return 0;
+    char title[16]{};
+    const int shown = ps_title_on_screen(title);
+    if (shown < 0) return 0;
+    if (shown == 0) return screen_app_id;
+    for (const auto &game : prospero::console_titles()) {
+        if (game.id != title) continue;
+        auto app = make_app(game.name, game.app_id);
+        app.cmd = game.id;
+        return app_allowed(cert, app) ? game.app_id : 0;
+    }
+    return 0;
+}
+
+// Whether a profile's card says "Spectator only" for this device: what its first controller would find (prospero::join_block
+// in add_pad). Someone else has the profile: a controller of another device plays as it, or it is signed in on the console
+// and the host didn't sign it in, so a controller in the room may play as it. While the console doesn't say, it counts as
+// in use. The same for a device with a list and for one that can choose freely.
+bool profile_busy(const ScreenProfiles &profiles, uint32_t user, const prospero::SeatFacts &seats) {
+    for (const auto &pad : seats.pads) {
+        if (prospero::plays_as(pad) == user && pad.uuid != profiles.uuid) return true;
+    }
+    for (const auto &profile : seats.profiles) {
+        if (profile.id == user) return profile.signed_in < 0 ||
+            (profile.signed_in > 0 && profile.host == prospero::ProfileFacts::Host::none);
+    }
+    return true;
+}
+
+int profile_card_id(const ScreenProfiles &profiles, uint32_t user) {
+    if (!user || !shows_profile(profiles.set, user)) return 0;
+    ProfileUsers users{};
+    const int count = list_profile_users(users);
+    const auto end = users.begin() + count;
+    const auto found = std::find_if(users.begin(), end, [user](const auto &entry) { return entry.id == user; });
+    if (found == end) return 0;
+    const auto key = profile_app_key(*found);
+    if (std::count_if(users.begin(), end, [key](const auto &entry) { return profile_app_key(entry) == key; }) != 1) return 0;
+    const int app_id = profile_app_id(*found, profile_busy(profiles, user, platf::seat_facts({user})));
+    return is_profile_screen_id(app_id) ? app_id : 0;
+}
+}  // namespace
+
+// A device that can choose freely, or isn't set yet: its app list is the profiles' cards and nothing else, as a game
+// started from the list would name no profile.
+bool profile_screen_client(const std::string &cert) {
+    const auto profiles = screen_profiles(cert);
+    return profiles && profiles->set.free;
+}
+
+// A device with a list has a card per profile of it in place of the one "PS5 Screen". A device that only watches has
+// no profile to pick and keeps the one.
+bool profile_screen_replaces_generic(const std::string &cert) {
+    const auto profiles = screen_profiles(cert);
+    return profiles && !profiles->set.free && !profiles->set.users.empty();
+}
+
+bool is_profile_screen_id(int app_id) {
+    return find_profile_user(app_id).has_value();
+}
+
+int profile_screen_target(const std::string &cert, uint32_t user) {
+    const auto profiles = screen_profiles(cert);
+    if (!profiles || !lists_profile(profiles->set, user)) return 0;
+    const int target = fixed_screen_target(cert, profiles->set);
+    if (target == screen_app_id &&
+        prospero::menu_access(screen_menu_profiles(), profiles->set, user) == prospero::MenuAccess::denied) return 0;
+    return target;
+}
+
+// The cards of a device's app list: one "PS5 Screen" per profile it may play as (prospero::picks_profile), each under an
+// ID that also says whether the profile is in use, so that Moonlight asks for its picture anew when that changes.
+std::vector<ctx_t> profile_screens(const std::string &cert) {
+    const auto profiles = screen_profiles(cert);
+    if (!profiles || !prospero::picks_profile(profiles->set)) return {};
+    ProfileUsers users{};
+    const int count = list_profile_users(users);
+    const auto games = prospero::console_titles();
+    std::vector<uint32_t> shown;
+    for (int i = 0; i < count; ++i)
+        if (shows_profile(profiles->set, users[i].id)) shown.push_back(users[i].id);
+    if (shown.empty()) return {};
+    const auto seats = platf::seat_facts(shown);
+    std::vector<ctx_t> apps;
+    for (int i = 0; i < count; ++i) {
+        const auto &user = users[i];
+        if (!shows_profile(profiles->set, user.id)) continue;
+        const uint32_t key = profile_app_key(user);
+        if (std::count_if(users.begin(), users.begin() + count, [key](const auto &candidate) {
+            return profile_app_key(candidate) == key;
+        }) != 1) continue;
+        const int app_id = profile_app_id(user, profile_busy(*profiles, user.id, seats));
+        if (std::any_of(games.begin(), games.end(), [app_id](const auto &game) { return game.app_id == app_id; })) continue;
+        const auto name = user.name[0] ? std::string(user.name) : "PS5 profile"s;
+        apps.push_back(make_app(" PS5 Screen - " + name, app_id));
+    }
+    return apps;
+}
+
+uint32_t profile_screen_user(const std::string &cert, int app_id) {
+    const auto user = find_profile_user(app_id);
+    const auto profiles = screen_profiles(cert);
+    return user && profiles && shows_profile(profiles->set, user->id) ? user->id : 0;
+}
+
+int profile_screen_in_front(const std::string &cert, uint32_t user) {
+    char running[16] = {};
+    if (!user || ps_title_running(running) <= 0) return 0;
+    const auto profiles = screen_profiles(cert);
+    return profiles ? profile_card_id(*profiles, user) : 0;
+}
+
+int approved_profile_screen(const std::string &cert, uint32_t user, int target) {
+    const auto profiles = screen_profiles(cert);
+    if (!target || !profiles || !lists_profile(profiles->set, user)) return 0;
+    const int current_target = fixed_screen_target(cert, profiles->set);
+    if (!current_target) return 0;
+    if (target == screen_app_id) {
+        // A Home card can keep showing the console when an allowed title comes to the front.
+        if (prospero::menu_access(screen_menu_profiles(), profiles->set, user) == prospero::MenuAccess::denied) return 0;
+    } else if (target != current_target) {
+        return 0;
+    }
+    return profile_card_id(*profiles, user);
+}
+
+std::vector<unsigned char> profile_screen_image(const std::string &cert, int app_id) {
+    const auto user = find_profile_user(app_id);
+    const auto profiles = screen_profiles(cert);
+    if (!user || !profiles || !shows_profile(profiles->set, user->id)) return {};
+    // The avatar is local to this console and returned only to a paired client that may see this card.
+    char path[72];
+    std::snprintf(path, sizeof path, "/system_data/priv/cache/profile/0x%08X/avatar.png", user->id);
+    std::ifstream source(path, std::ios::binary | std::ios::ate);
+    std::string avatar;
+    constexpr std::streamoff max_avatar = 1024 * 1024;
+    if (const auto size = source.tellg(); size > 0 && size <= max_avatar) {
+        avatar.resize(static_cast<size_t>(size));
+        if (!source.seekg(0).read(avatar.data(), static_cast<std::streamsize>(avatar.size()))) avatar.clear();
+    }
+    const auto name = user->name[0] ? std::string_view(user->name) : "PS5 profile"sv;
+    return prospero::profile_card(name, avatar, (static_cast<uint32_t>(app_id) & profile_app_occupied) != 0);
+}
+
 // "PS5 Screen" streams the home screen, where the D-pad reaches Settings without a PS button: a device none of whose profiles
-// reaches the console's menus neither sees it nor may start or join it (control/menu_access.hpp). No list hides it.
+// reaches the console's menus neither sees it nor may start or join it (control/menu_access.hpp). No list hides it. A
+// device with a card per profile (profile_screen_replaces_generic) picks one of those instead: the one without a profile
+// is then only what a card's stream runs as.
 bool app_allowed(const std::string &client_cert, const ctx_t &app) {
     const bool screen = app.id == std::to_string(screen_app_id);
-    if (screen) return prospero::app_allowed(true, false, false, platf::screen_offered_to(client_cert));
+    if (screen)
+        return !profile_screen_replaces_generic(client_cert) &&
+               prospero::app_allowed(true, false, false, platf::screen_offered_to(client_cert));
     const auto hidden = hidden_apps();
     // Nothing hidden, the usual case: no need to look the device up.
     if (std::find(hidden.begin(), hidden.end(), app.cmd) == hidden.end()) return true;
@@ -410,6 +641,7 @@ bool app_allowed(const std::string &client_cert, const ctx_t &app) {
 
 bool app_id_allowed(const std::string &client_cert, int app_id) {
     if (app_id == screen_app_id) {
+        if (profile_screen_replaces_generic(client_cert)) return false;
         const bool offered = platf::screen_offered_to(client_cert);
         if (!offered) BOOST_LOG(info) << "PS5 Screen refused: none of the device's profiles reaches the console's menus"sv;
         return offered;
