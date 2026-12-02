@@ -77,7 +77,7 @@ public:
     }
 };
 
-// Decode one UTF-8 code point. Invalid bytes use the replacement glyph.
+// Decode one UTF-8 code point. Invalid bytes give U+FFFD, which the font doesn't have.
 int next_codepoint(std::string_view &text) {
     const auto lead = static_cast<unsigned char>(text.front());
     text.remove_prefix(1);
@@ -106,15 +106,20 @@ public:
         ready_ = prospero_card_font_size >= 12 && stbtt_InitFont(&font_, prospero_card_font, 0) != 0;
     }
 
+    // Whether the font has a glyph for every character of the text. Inter has Latin, Greek and Cyrillic, but no kana,
+    // Han or Hangul: such a name would come out as a row of boxes or question marks.
+    bool draws(std::string_view text) const {
+        if (!ready_) return false;
+        while (!text.empty())
+            if (!stbtt_FindGlyphIndex(&font_, next_codepoint(text))) return false;
+        return true;
+    }
+
     void label(Canvas &canvas, std::string_view text, float center_x, int baseline, float pixels, float max_width,
                Color ink, float tracking = 0.0f) const {
         if (!ready_ || text.empty()) return;
         std::vector<int> glyphs;
-        const int replacement = stbtt_FindGlyphIndex(&font_, '?');
-        while (!text.empty()) {
-            const int glyph = stbtt_FindGlyphIndex(&font_, next_codepoint(text));
-            glyphs.push_back(glyph ? glyph : replacement);
-        }
+        while (!text.empty()) glyphs.push_back(stbtt_FindGlyphIndex(&font_, next_codepoint(text)));
         float scale = stbtt_ScaleForPixelHeight(&font_, pixels);
         const float natural_width = measure(glyphs, scale, tracking);
         if (natural_width > max_width) {
@@ -256,7 +261,9 @@ std::vector<unsigned char> profile_card(std::string_view profile_name, std::stri
         canvas.rounded(avatar_x - 38, avatar_y + 12, 76, 37, 18, pale);
     }
 
-    font.label(canvas, profile_name.empty() ? "Profile" : profile_name, width / 2.0f, 318, 34.0f, 264.0f, white);
+    // A name the font can't draw is left off: Moonlight shows the app's title, which has the name, with the picture.
+    const auto name = profile_name.empty() ? std::string_view("Profile") : profile_name;
+    if (font.draws(name)) font.label(canvas, name, width / 2.0f, 318, 34.0f, 264.0f, white);
     if (occupied) spectator_badge(canvas, font);
     std::vector<unsigned char> png;
     stbi_write_png_to_func(append_png, &png, width, height, sizeof(Color), canvas.pixels.data(), width * sizeof(Color));
