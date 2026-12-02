@@ -22,6 +22,7 @@
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/rtsp.h"
 #include "src/utility.h"
 #include <algorithm>
 #include <array>
@@ -128,6 +129,7 @@ constexpr auto owner_check = 100ms;
 static void poll_pad_output(std::stop_token stop, input_raw_t *input) {
     std::array<bool, MAX_GAMEPADS> failed{};
     auto next_owner_check = std::chrono::steady_clock::now();
+    auto next_stream_check = next_owner_check;
     bool any_pad = false;
     for (unsigned tick = 0; !stop.stop_requested(); ++tick) {
         std::optional<bool> front;
@@ -135,8 +137,17 @@ static void poll_pad_output(std::stop_token stop, input_raw_t *input) {
         const auto rumble = input->haptics.tick();
         const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (input->settings_watch.changed()) load_pad_settings(*input, false);
+        // The running streams' devices, once a second, asked of Sunshine before input.mutex as seat_facts does: a device's
+        // own keyboard and mouse without a controller go once its stream ended (close_kbm_of_ended_streams).
+        std::optional<std::vector<std::string>> streaming;
+        if (const auto now = std::chrono::steady_clock::now(); now >= next_stream_check) {
+            next_stream_check = now + 1s;
+            streaming.emplace();
+            for (const auto &session : rtsp_stream::session_infos()) streaming->push_back(session.client_cert);
+        }
         {
             std::lock_guard lock(input->mutex);
+            if (streaming) close_kbm_of_ended_streams(*input, *streaming);
             if (front) input->game_in_front = *front;
             any_pad = std::any_of(input->pads.begin(), input->pads.end(), [](const ps_pad *pad) { return pad != nullptr; });
             check_seat_switches(*input);

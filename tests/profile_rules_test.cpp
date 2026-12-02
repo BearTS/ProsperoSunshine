@@ -242,15 +242,30 @@ int main() {
     }
 
     // Keyboard and mouse: without a stream behind it, only a release, and only on the shared devices.
-    assert(kbm_route(false, false, false) == KbmRoute::none);
-    assert(kbm_route(false, false, true) == KbmRoute::none);
-    assert(kbm_route(false, true, true) == KbmRoute::shared);
-    // A stream's device, whatever its profiles: its own devices while a controller of it plays, else nothing. Never the
-    // shared ones, which the console would ask about.
-    assert(kbm_route(true, false, true) == KbmRoute::own);
-    assert(kbm_route(true, true, true) == KbmRoute::own);
+    for (const bool fallback : {false, true}) {
+        assert(kbm_route(false, false, false, fallback) == KbmRoute::none);
+        assert(kbm_route(false, false, true, fallback) == KbmRoute::none);
+        assert(kbm_route(false, true, true, fallback) == KbmRoute::shared);
+        // A stream's device, whatever its profiles: its own devices while it has a profile for them.
+        assert(kbm_route(true, false, true, fallback) == KbmRoute::own);
+        assert(kbm_route(true, true, true, fallback) == KbmRoute::own);
+    }
+    // Without one, nothing, never the shared ones, which the console would ask about; but while libSceMbus isn't up and the
+    // device would play as the console's user, the shared ones, as before cards.
     assert(kbm_route(true, false, false) == KbmRoute::none);
     assert(kbm_route(true, true, false) == KbmRoute::none);
+    assert(kbm_route(true, false, false, true) == KbmRoute::shared);
+    assert(kbm_route(true, true, false, true) == KbmRoute::shared);
+    // Where a device's own keyboard and mouse sit while none of its controllers does (keyboard_mouse_pad = 0).
+    for (const auto &any : {free, std::optional<ProfileSet>()}) {
+        assert(padless_kbm(any, 0x1b1d9381) == PadlessKbm::card);
+        assert(padless_kbm(any, 0) == PadlessKbm::console_user);
+    }
+    assert(padless_kbm(listed, 0x1b1d9381) == PadlessKbm::card);
+    assert(padless_kbm(listed, 0x1b1d9389) == PadlessKbm::none);  // a card of a profile the device no longer has
+    assert(padless_kbm(listed, 0) == PadlessKbm::none);  // a game of the list: no controller says which one yet
+    assert(padless_kbm(parse_profiles("none"), 0x1b1d9381) == PadlessKbm::none);
+    assert(padless_kbm(parse_profiles("none"), 0) == PadlessKbm::none);
     // Without libSceMbus, an unbound controller only while the console has exactly one profile signed in.
     assert(unbound_ok(1) && !unbound_ok(0) && !unbound_ok(2) && !unbound_ok(-1));
     return 0;

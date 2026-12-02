@@ -313,11 +313,28 @@ enum class KbmRoute { shared, own, none };
 
 // from_session: the input comes from a stream (patch 0022 says whose). Without one it is Sunshine letting go of what it
 // held when a stream ended: that may only release, and only on the shared devices, as the device's own ones go with it.
-// A stream's device uses its own, seated where its first controller plays, and nothing while no controller of it plays:
-// the shared ones belong to no profile, and the console would ask who uses them and let anyone pick, as for a controller.
-inline KbmRoute kbm_route(bool from_session, bool release, bool seated) {
+// A stream's device uses its own, seated where its first controller plays or, without a controller seated, where it would
+// (padless_kbm), and nothing while it has no such profile: the shared ones belong to no profile, and the console would
+// ask who uses them and let anyone pick, as for a controller. shared_fallback: the device would play as the console's
+// user, but libSceMbus isn't up to seat its own ones, and the console has one profile signed in (unbound_ok): the shared
+// ones, as before cards.
+inline KbmRoute kbm_route(bool from_session, bool release, bool seated, bool shared_fallback = false) {
     if (!from_session) return release ? KbmRoute::shared : KbmRoute::none;
-    return seated ? KbmRoute::own : KbmRoute::none;
+    if (seated) return KbmRoute::own;
+    return shared_fallback ? KbmRoute::shared : KbmRoute::none;
+}
+
+// The profile a device's own keyboard and mouse sit in while none of its controllers is on the console: with
+// keyboard_mouse_pad = 0, a client without a gamepad has nothing else. What its first controller would get (join_plan):
+// the card's profile, or the console's user for a device that can choose freely or isn't set yet and streams without one
+// picked. A device with a list streaming a game has none, as before cards: which of its profiles isn't known until a
+// controller joins.
+enum class PadlessKbm { none, card, console_user };
+
+inline PadlessKbm padless_kbm(const std::optional<ProfileSet> &set, uint32_t picked) {
+    if (may_play_as(set, picked)) return PadlessKbm::card;
+    if ((!set || set->free) && !picked) return PadlessKbm::console_user;
+    return PadlessKbm::none;
 }
 
 // --- Without libSceMbus ---

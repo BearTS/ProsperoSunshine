@@ -238,7 +238,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             }
             for (const uint32_t u : host.kept) FUZZ_CHECK(!host.signed_in_by_host(u));
         }
-        (void)kbm_route(in.ConsumeBool(), in.ConsumeBool(), in.ConsumeBool());
+        (void)kbm_route(in.ConsumeBool(), in.ConsumeBool(), in.ConsumeBool(), in.ConsumeBool());
         {
             std::optional<ProfileSet> devset;
             if (in.ConsumeBool()) devset = set;
@@ -249,6 +249,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             // A card names one profile the device may play as; nobody plays as the console's user from a card.
             if (plan.kind == JoinPlan::Kind::card) FUZZ_CHECK(plan.order.size() == 1 && may_play_as(devset, plan.order[0]));
             if (plan.kind == JoinPlan::Kind::console_user) FUZZ_CHECK(!picked && is_host && !devset);
+            (void)padless_kbm(devset, picked);
             (void)handover_keeps(devset, picked, switched, last, in.ConsumeIntegral<uint32_t>());
         }
     }

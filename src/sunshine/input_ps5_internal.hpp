@@ -230,6 +230,13 @@ void keep_owners(input_raw_t &input);
 void close_welcome(input_raw_t &input);
 pad_open add_pad(input_raw_t &input, int nr, bool host);
 uint32_t bench_pad(input_raw_t &input, int nr);
+// The profile a device's own keyboard and mouse sit in while none of its controllers does (prospero::padless_kbm), signed
+// in for them if need be; 0 for none. shared: they go to the console's shared ones instead (prospero::kbm_route's
+// shared_fallback). Caller holds input.mutex.
+uint32_t padless_kbm_seat(input_raw_t &input, const std::string &cert, uint32_t picked, bool &shared);
+// A profile a device's own keyboard or mouse still sits in keeps the host from signing it out (sign_out_due).
+bool kbm_sits_in(const input_raw_t &input, uint32_t user);
+void close_kbm_of_ended_streams(input_raw_t &input, const std::vector<std::string> &streaming);
 void check_seat_switches(input_raw_t &input);
 
 // input_pads_ps5.cpp

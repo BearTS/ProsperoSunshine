@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -99,8 +100,12 @@ bool input_from_client() { return input_owner && *input_owner; }
 // ways in below (they get null and drop the input).
 // - A stream's device, whatever its profiles: its own, seated in the profile its first controller plays as. The console
 //   doesn't ask "Who's using this keyboard?" (or mouse), so nobody picks another profile with them, and the player types
-//   into text fields as that profile. None while it has no controller seated: a spectator, or one whose keyboard and mouse
-//   play as a controller of their own (keyboard_pad, which takes them before they get here).
+//   into text fields as that profile. While none of its controllers is seated (keyboard_mouse_pad = 0 and no gamepad, or
+//   before the first press), the profile its first controller would get (padless_kbm_seat): the card's, or the console's
+//   user's for a device that can choose freely or isn't set yet streaming a game or the plain "PS5 Screen" (whose keys
+//   went to the shared ones before cards; while libSceMbus isn't up they still do, prospero::kbm_route). None for a
+//   spectator, a card in use, or a device with a list streaming a game without a controller. Keyboard and mouse that play
+//   as a controller of their own (keyboard_pad) are taken before they get here.
 // - Input without a stream behind it (Sunshine releasing what a stream held; its nudge of the pointer at a stream's start)
 //   may only release, on the shared ones: a device's own ones release everything when they go. Sunshine's key repeat and
 //   its delayed left button run on its task pool but carry their stream (patch 0022).
@@ -108,9 +113,9 @@ bool input_from_client() { return input_owner && *input_owner; }
 //   opens them (`vk`, opens_console_menu: Print Screen the Create menu, Pause the control center) gets none, and while no
 //   game is in front nothing does. They go then, which lets go of everything, and come back seated with the next use once
 //   a game is in front; a press meanwhile tells the player why, as for a pad (hold_back).
-// prospero::kbm_route and prospero::kbm_menus decide. Its profiles and the menus are read at most once a second. Caller
-// holds input.mutex.
-static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0) {
+// prospero::kbm_route and prospero::kbm_menus decide. Its profiles, the menus and the profile without a controller are
+// read at most once a second. nudge: Sunshine's nudge of the pointer, which alone adds nothing. Caller holds input.mutex.
+static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0, bool nudge = false) {
     const std::string cert = input_owner && *input_owner ? gamepad_owner(*input_owner) : std::string();
     thread_local std::string cached_cert;
     thread_local std::optional<prospero::ProfileSet> cached_set;
@@ -130,7 +135,37 @@ static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0) {
             user = input.seat[nr];
             first = nr;
         }
-    const auto route = prospero::kbm_route(!cert.empty(), release, user != 0);
+    // None of its controllers sits in a profile: where its first one would (padless_kbm_seat), looked at once a second at
+    // most, for whichever thread passes its input on (under input.mutex). A release, or the nudge without keyboard and
+    // mouse of its own yet, signs nothing in: it goes to those it has.
+    bool shared_fallback = false;
+    if (!cert.empty() && !user) {
+        struct padless_t {
+            uint32_t picked = 0, user = 0;
+            bool shared = false;
+            std::chrono::steady_clock::time_point at{};
+        };
+        static std::map<std::string, padless_t> padless;  // by device; ones not looked at for a minute go
+        if (padless.size() > 16) std::erase_if(padless, [&](const auto &entry) { return now - entry.second.at > 60s; });
+        const uint32_t picked = gamepad_picked(*input_owner);
+        const auto own = std::find_if(input.own.begin(), input.own.end(), [&](const auto &kbm) { return kbm->owner == cert; });
+        const auto found = padless.find(cert);
+        const bool known = found != padless.end() && found->second.picked == picked;
+        if (release || (nudge && own == input.own.end())) {
+            user = own != input.own.end() ? (*own)->user : 0;
+            shared_fallback = known && found->second.shared;
+        } else {
+            padless_t &entry = padless[cert];
+            if (!known || now - entry.at > 1s) {
+                entry.user = padless_kbm_seat(input, cert, picked, entry.shared);
+                entry.picked = picked;
+                entry.at = now;
+            }
+            user = entry.user;
+            shared_fallback = entry.shared;
+        }
+    }
+    const auto route = prospero::kbm_route(!cert.empty(), release, user != 0, shared_fallback);
     if (route == prospero::KbmRoute::shared) return &input.shared;
     if (cert.empty()) return nullptr;
     const auto menus = route == prospero::KbmRoute::own
@@ -294,10 +329,11 @@ static void send_mouse(kbm_t &kbm, ps_mouse *mouse, int dx, int dy, int8_t wheel
 
 void move_mouse(input_t &input, int deltaX, int deltaY) {
     std::lock_guard lock(input->mutex);
-    kbm_t *kbm = kbm_for_input(*input, false);
-    if (!kbm) return;
     // Sunshine nudges the pointer by a pixel and back at every stream start; that alone does not add a mouse.
-    if (!kbm->mouse && std::abs(deltaX) <= 1 && std::abs(deltaY) <= 1) return;
+    const bool nudge = std::abs(deltaX) <= 1 && std::abs(deltaY) <= 1;
+    kbm_t *kbm = kbm_for_input(*input, false, 0, nudge);
+    if (!kbm) return;
+    if (!kbm->mouse && nudge) return;
     ps_mouse *mouse = mouse_of(*input, *kbm, false);
     if (!mouse) return;
     kbm->pointer.reset();
