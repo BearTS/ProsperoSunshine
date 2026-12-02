@@ -2,7 +2,9 @@
 
 ProsperoSunshine is free software under GPL-3.0-only. It contains or statically links the following components; their
 licence texts are in `licenses/`. Source versions and SHA256 checksums are in `deps.lock`. The bundled Inter font is the
-unmodified `extras/ttf/Inter-Regular.ttf` from the [Inter 4.1 release](https://github.com/rsms/inter/releases/tag/v4.1).
+unmodified `extras/ttf/Inter-Regular.ttf` from the [Inter 4.1 release](https://github.com/rsms/inter/releases/tag/v4.1),
+`assets/fonts/Inter-Regular.ttf` in the source tree, SHA256
+`40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82`.
 
 | Component | Licence | File in `licenses/` |
 | --- | --- | --- |
