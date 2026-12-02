@@ -150,9 +150,13 @@ struct input_raw_t {
     int sessions = 0;
     uint32_t user = 0;
     // Profiles (device_profiles.hpp): the paired device each pad belongs to, by its certificate, and the profile the host
-    // seated it in (0 when the console asked).
+    // seated it in (0 while it has none). picked: the profile its stream was started for, the "PS5 Screen" card picked in
+    // Moonlight (0 for a stream started from a game), and whether that profile was in use when the pad asked for it: its
+    // stream only watches from then on (prospero::join_plan, add_pad).
     std::array<std::string, MAX_GAMEPADS> owner{};
     std::array<uint32_t, MAX_GAMEPADS> seat{};
+    std::array<uint32_t, MAX_GAMEPADS> picked{};
+    std::array<bool, MAX_GAMEPADS> card_in_use{};
     // Since when a pad holds the switch (L1+L2+R1+R2, or the keyboard pad's Ctrl+Backspace), and whether it switched already.
     std::array<std::chrono::steady_clock::time_point, MAX_GAMEPADS> switch_since{};
     std::array<bool, MAX_GAMEPADS> switch_done{};

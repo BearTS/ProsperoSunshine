@@ -66,6 +66,7 @@ static pad_open open_pad(input_raw_t &input, int nr, bool host) {
 int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_t &arrival, feedback_queue_t feedback) {
     if (id.globalIndex < 0 || id.globalIndex >= MAX_GAMEPADS) return -1;
     const std::string owner = gamepad_owner(feedback);
+    const uint32_t picked = gamepad_picked(feedback);
     std::lock_guard lock(input->mutex);
     input->feedback[id.globalIndex] = std::move(feedback);
     input->client_index[id.globalIndex] = id.clientRelativeIndex;
@@ -76,14 +77,16 @@ int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_
     auto *&pad = input->pads[id.globalIndex];
     if (!pad && !input->waiting[id.globalIndex]) {
         input->owner[id.globalIndex] = owner;
+        input->picked[id.globalIndex] = picked;
+        input->card_in_use[id.globalIndex] = false;
         input->watch_told[id.globalIndex] = {};  // a new controller here hears why it doesn't join, whoever was told before
         input->last_used[id.globalIndex] = input->unseated_since[id.globalIndex] = {};
         input->unseated_told[id.globalIndex] = input->released[id.globalIndex] = false;
         input->release_gate[id.globalIndex].clear();
-        // The host's pad plays as the console's user. Every other one, from another device or a second controller on the
-        // host's, is a guest: the system asks who uses it, and they pick a user or a guest (pad_roles.hpp). The role is
-        // the device's from the start; a guest's pad only opens on its first use, as the question can only be answered
-        // from that controller and a client may announce one that never sends anything (gamepad_map.hpp, wakes_pad).
+        // The host's pad is the first one of the host's device; every other one, from another device or a second
+        // controller on the host's, is a guest (pad_roles.hpp). Each plays as a profile of its device (add_pad): the
+        // console asks nobody who uses a controller. The role is the device's from the start; a guest's pad only opens
+        // on its first use, as a client may announce one that never sends anything (gamepad_map.hpp, wakes_pad).
         const bool host = input->roles.attach(id.globalIndex, owner);
         // No device ids in the log: it goes into the report people post.
         if (!host) {
@@ -147,6 +150,8 @@ void free_gamepad(input_t &input, int nr) {
     std::lock_guard lock(input->mutex);
     const uint32_t seated = input->seat[nr];
     input->seat[nr] = 0;
+    input->picked[nr] = 0;
+    input->card_in_use[nr] = false;
     input->switch_since[nr] = {};
     input->switch_done[nr] = false;
     input->last_used[nr] = input->unseated_since[nr] = {};

@@ -46,7 +46,6 @@ src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(info) << "PS5 virtual "sv << what << " 
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(info) << "PS5 virtual keyboard attached"sv << (kbm.user ? " in its device's profile"sv : ""sv);
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(info) << "PS5 virtual mouse attached"sv << (kbm.user ? " in its device's profile"sv : ""sv);
 src/sunshine/input_seats_ps5.cpp|BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " attached in its device's profile"sv << (host ? " as the host's controller"sv : ""sv) << " (bound after "sv << bind_ms << " ms)"sv;
-src/sunshine/input_seats_ps5.cpp|BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " attached"sv << (host ? " as the host's controller"sv : input.roles.host_away() ? ", the console asks who uses it; the host is away and keeps the role"sv : ", the console asks who uses it"sv);
 src/sunshine/input_seats_ps5.cpp|BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " not added: "sv << reason;
 src/sunshine/input_ps5.cpp|BOOST_LOG(info) << (raw->user ? "PS5 input: virtual pads ready"sv : "PS5 input: no user for virtual pads"sv);
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(warning) << "PS5 virtual "sv << what << " of a device's profile not seated ("sv << rc << "), so it was removed"sv;
