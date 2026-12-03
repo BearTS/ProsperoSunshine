@@ -337,6 +337,30 @@ inline PadlessKbm padless_kbm(const std::optional<ProfileSet> &set, uint32_t pic
     return PadlessKbm::none;
 }
 
+// --- The console's user ---
+
+// The profile a device that can choose freely or isn't set yet plays as when it streams without a profile picked (a game
+// or the plain "PS5 Screen"). Before cards the console gave the host's controller the one profile signed in without
+// asking, and asked whoever held it which one when more were. Nobody is asked now: with exactly one signed in, that one;
+// with none, the console's first profile (first, input.user), which the host signs in; with more, none, and the
+// controller only watches until its player picks a profile's card. signed_in: the profiles signed in, without the ones
+// the host holds for another device (they are that device's, HostProfiles); count < 0 when the system didn't say.
+enum class ConsoleUser { one, first, several, unknown };
+
+inline ConsoleUser console_user_choice(int count) {
+    if (count < 0) return ConsoleUser::unknown;
+    if (count == 0) return ConsoleUser::first;
+    return count == 1 ? ConsoleUser::one : ConsoleUser::several;
+}
+
+inline uint32_t console_user_profile(const std::vector<uint32_t> &signed_in, int count, uint32_t first) {
+    switch (console_user_choice(count)) {
+    case ConsoleUser::one: return signed_in.empty() ? 0 : signed_in.front();
+    case ConsoleUser::first: return first;
+    default: return 0;
+    }
+}
+
 // --- Without libSceMbus ---
 
 // While libSceMbus isn't up, no device can be bound to a profile, and the console asks who uses a new one unless exactly one

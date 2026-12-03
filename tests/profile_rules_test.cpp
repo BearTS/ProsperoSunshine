@@ -268,5 +268,16 @@ int main() {
     assert(padless_kbm(parse_profiles("none"), 0) == PadlessKbm::none);
     // Without libSceMbus, an unbound controller only while the console has exactly one profile signed in.
     assert(unbound_ok(1) && !unbound_ok(0) && !unbound_ok(2) && !unbound_ok(-1));
+
+    // The console's user for a device that can choose freely or isn't set yet, streaming a game or the plain "PS5 Screen":
+    // the one profile signed in, the console's first while none is, nobody while more are (the console asked then) or
+    // while the system doesn't say.
+    assert(console_user_choice(1) == ConsoleUser::one && console_user_choice(0) == ConsoleUser::first);
+    assert(console_user_choice(2) == ConsoleUser::several && console_user_choice(-1) == ConsoleUser::unknown);
+    assert(console_user_profile({0x22}, 1, 0x11) == 0x22);
+    assert(console_user_profile({}, 0, 0x11) == 0x11);
+    assert(console_user_profile({0x22, 0x33}, 2, 0x11) == 0);
+    assert(console_user_profile({}, -1, 0x11) == 0);
+    assert(console_user_profile({}, 1, 0x11) == 0);
     return 0;
 }

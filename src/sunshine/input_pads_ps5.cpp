@@ -114,8 +114,9 @@ int rebind_gamepad(input_t &input, const gamepad_id_t &id, feedback_queue_t feed
     // The stream taking up its device's last one may have been started for another profile, or for none while the pad sits
     // in another than the console's user (prospero::handover_keeps): the pad goes, and a press adds it anew, in the profile
     // it gets now. Its device's own keyboard and mouse sat where its first pad played.
+    prospero::ConsoleUser choice{};
     if (input->pads[nr] && !prospero::handover_keeps(profiles_of(paired_device(input->owner[nr]).uuid), picked, input->picked[nr],
-                                                     input->seat[nr], input->user)) {
+                                                     input->seat[nr], console_user_for(*input, input->owner[nr], choice))) {
         bench_pad(*input, nr);
         close_kbm_without_pad(*input, input->owner[nr]);
         BOOST_LOG(info) << "PS5 virtual pad "sv << nr

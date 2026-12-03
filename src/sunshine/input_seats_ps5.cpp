@@ -224,6 +224,20 @@ seated_t seat_pad(int nr, uint32_t user, ps_pad *&pad) {
 }
 }  // namespace
 
+// The profile "the console's user" is for this device now (prospero::console_user_profile): one of the profiles signed in,
+// less those the host holds for another device, or the console's first profile while none is. 0, with why in choice,
+// when that can't be told without asking. Caller holds input.mutex.
+uint32_t console_user_for(const input_raw_t &input, const std::string &cert, prospero::ConsoleUser &choice) {
+    uint32_t listed[32];
+    const int count = ps_profiles_signed_in(listed, 32);
+    std::vector<uint32_t> signed_in;
+    for (int i = 0; i < std::min(count, 32); ++i)
+        if (!input.host_profiles.for_other_device(listed[i], cert)) signed_in.push_back(listed[i]);
+    const int left = count < 0 ? count : static_cast<int>(signed_in.size());
+    choice = prospero::console_user_choice(left);
+    return prospero::console_user_profile(signed_in, left, input.user);
+}
+
 // A device that may only watch hears so as its stream starts, not at its first press: it has no profile to play as (a
 // list with none, or only the Quick Play guest, which isn't there yet).
 static void greet_spectator(const std::string &cert, uint32_t picked) {
@@ -427,7 +441,8 @@ uint32_t padless_kbm_seat(input_raw_t &input, const std::string &cert, uint32_t 
         return 0;
     }
     const bool card = kind == prospero::PadlessKbm::card;
-    const uint32_t user = card ? picked : input.user;
+    prospero::ConsoleUser choice{};
+    const uint32_t user = card ? picked : console_user_for(input, cert, choice);
     if (!user) return 0;
     for (int m = 0; card && m < MAX_GAMEPADS; ++m)
         if (input.card_in_use[m] && input.owner[m] == cert && input.picked[m] == picked) return 0;
@@ -687,10 +702,24 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
                      " profiles on the web page");
         return pad_open::watching;
     }
-    if (plan.kind == Kind::console_user && !input.user) {
-        tell("the console has no user for virtual pads"sv,
-             who + " only watches. To play, pick a profile's PS5 Screen in Moonlight");
-        return pad_open::watching;
+    // The console's user: the one profile signed in, or the console's first while none is. With more signed in the
+    // console asked before cards; now the player picks one of them in Moonlight.
+    uint32_t console_user = 0;
+    if (plan.kind == Kind::console_user) {
+        prospero::ConsoleUser choice{};
+        console_user = console_user_for(input, cert, choice);
+        if (choice == prospero::ConsoleUser::several) {
+            tell("more than one profile is signed in on the console, so which one is the console's user isn't clear"sv,
+                 who + " only watches: more than one profile is signed in on the console. To play, pick a profile's "
+                       "PS5 Screen in Moonlight");
+            return pad_open::watching;
+        }
+        if (!console_user) {
+            tell(choice == prospero::ConsoleUser::unknown ? "the console didn't say which profiles are signed in"sv
+                                                          : "the console has no user for virtual pads"sv,
+                 who + " only watches. To play, pick a profile's PS5 Screen in Moonlight");
+            return pad_open::watching;
+        }
     }
     // The profile picked in Moonlight is someone else's: a controller in the room may play as it, or another device's does.
     // The stream only watches and stays so (card_in_use), until its player leaves it and picks another.
@@ -730,7 +759,7 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
     // the console already has its four sessions (0x80960101 on 10.20). The console's user is joined beside whoever may
     // play as it in the room, as the console gave it the host's controller before cards: only a pad of the host's in it
     // keeps it out.
-    const auto order = plan.kind == Kind::console_user ? std::vector<uint32_t>{input.user} : plan.order;
+    const auto order = plan.kind == Kind::console_user ? std::vector<uint32_t>{console_user} : plan.order;
     uint32_t user = 0, full = 0, elsewhere = 0, held = 0;
     bool unknown = false;
     for (const uint32_t candidate : order) {
