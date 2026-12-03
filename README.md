@@ -269,7 +269,9 @@ right after pairing, and **Devices** changes it later; the app only says that it
   controller plays as the console's user, as before, when the device is the host ([Only the host has PS and
   Create](#streaming)). The console's user is the one profile signed in on the console; with none signed in, the
   console's first profile, which the host signs in. While more than one is signed in (the console asked then), it isn't
-  clear which, and the controller only watches: pick that profile's "PS5 Screen". Nobody gets the console's question: a further controller of such a device, and one of another
+  clear which, and the controller only watches: pick that profile's "PS5 Screen". A profile another device played as
+  stays that device's until the host signs it out (45 seconds after it left), and isn't anyone else's console's user
+  meanwhile. Nobody gets the console's question: a further controller of such a device, and one of another
   such device while the console's user is taken, only watch, and the console tells the player to pick a profile's "PS5
   Screen" in Moonlight or to have the device given its profiles on the web page. There is no profile to switch to: to play
   as another, leave the stream and pick it. Choosing this asks whether you trust the device, and saving it marks the
@@ -419,7 +421,9 @@ suspended behind the home screen), the keys are the menu keys anyway.
 
 **Typing:** the keyboard is a controller here, so it doesn't type into the console's text fields. Use the console's
 on-screen keyboard (✕ on Enter picks a letter), connect a controller, or set `keyboard_mouse_pad = 0` to send the keys to the
-console as before.
+console as before. A device's own keyboard and mouse then play as the profile its first controller would get, and they
+don't count as using it: two devices that both play as the console's user type and point as that profile together, as
+the console's shared keyboard and mouse did before.
 
 **By game:** with **Keys by game** on (Controller in the app's Settings, `keyboard_mouse_profile_by_game = 1`, off by
 default) the running game picks the profile, from a map of about 3,000 PS4 and PS5 games made from Wikidata. In the web

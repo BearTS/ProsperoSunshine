@@ -33,8 +33,15 @@ than the one for Windows.
     per profile of the console on top, so such a device sees every profile's name and picture, and which are in use. From
     a game or the plain "PS5 Screen", the host's device's first controller plays as the console's user, as before: the
     one profile signed in, or the console's first while none is (the host signs it in). While more than one is signed
-    in, the console asked; now that controller only watches, and its player picks a card. From a card, it plays as that
-    profile. A further controller of such a device, and one of another such device while the console's user
+    in, the console asked; now that controller only watches, and its player picks a card. A profile the host signed in
+    for a device that just left stays that device's until the host signs it out again (45 seconds after it left, or
+    later while a game started for it is still open), so that it can come back to it: it isn't anyone else's console's
+    user meanwhile, and its card says **Spectator only** to the others. From a card, it plays as that profile.
+  - A profile the host left signed in because it was in front (issue 52) belongs to no device: any device that may play
+    as it joins it, from its card too, as 0.7.0's lists did.
+  - A device that reconnects within a few seconds keeps its controller in the profile it plays as, also when a second
+    profile was signed in meanwhile or the console didn't answer; it only leaves it when the new stream was started for
+    another one. A further controller of such a device, and one of another such device while the console's user
     is taken, only watch, and the console tells the player to pick a card or to have the device given its profiles. A
     Quick Play guest, which needed the question, can't be added for now.
   - A card's Quit closes no game (`close_game_on_quit`), also when it comes after the card's stream ended.
