@@ -321,7 +321,8 @@ static void forget_signed_out(input_raw_t &input, std::chrono::steady_clock::tim
 
 // The profiles whose time came (release_profile) are signed out, if prospero::sign_out says so: not one in front, nor one
 // a controller the console asked about plays as, and nothing while the console doesn't say. One in front is kept: it
-// stays signed in, and its device may join it again (GitHub issue 52). One that a pad joined again stays the host's.
+// stays signed in, held for no device: its device, or any other that may play as it, may join it again (GitHub issue
+// 52). One that a pad joined again stays the host's.
 // Caller holds input.mutex.
 constexpr int sign_out_tries = 3;
 
@@ -383,7 +384,7 @@ void sign_out_due(input_raw_t &input) {
             }
             case prospero::SignOut::kept:
                 BOOST_LOG(info) << "PS5 input: a profile the host signed in stays signed in, it is in front on the console; "
-                                   "its device may join it again"sv;
+                                   "any device that may play as it may join it again"sv;
                 input.host_profiles.keep(user);
                 it = input.sign_out_at.erase(it);
                 break;

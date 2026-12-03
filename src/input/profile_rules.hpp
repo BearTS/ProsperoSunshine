@@ -219,8 +219,8 @@ struct SignOutFacts {
     Answer owns_open_game = Answer::no;          // a game the host started for it (launch_sign_in) is still open
 };
 
-// now: sign it out. later: ask again in a while. kept: it stays signed in, and a device that has it may join it again
-// (HostProfiles). never: there is nothing to sign out, it isn't the host's or a controller of it sits in it.
+// now: sign it out. later: ask again in a while. kept: it stays signed in, held for no device, and any device that may
+// play as it may join it again (HostProfiles). never: there is nothing to sign out, it isn't the host's or a controller of it sits in it.
 enum class SignOut { now, later, kept, never };
 
 inline SignOut sign_out(const SignOutFacts &facts) {
