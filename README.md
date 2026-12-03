@@ -261,7 +261,9 @@ right after pairing, and **Devices** changes it later; the app only says that it
   and picture, and which are in use, before it streams. From a profile's "PS5 Screen" it plays as that profile, the same
   way as above, and a profile in use carries **Spectator only**. From a game or the plain "PS5 Screen" its first
   controller plays as the console's user, as before, when the device is the host ([Only the host has PS and
-  Create](#streaming)). Nobody gets the console's question: a further controller of such a device, and one of another
+  Create](#streaming)). The console's user is the one profile signed in on the console; with none signed in, the
+  console's first profile, which the host signs in. While more than one is signed in (the console asked then), it isn't
+  clear which, and the controller only watches: pick that profile's "PS5 Screen". Nobody gets the console's question: a further controller of such a device, and one of another
   such device while the console's user is taken, only watch, and the console tells the player to pick a profile's "PS5
   Screen" in Moonlight or to have the device given its profiles on the web page. There is no profile to switch to: to play
   as another, leave the stream and pick it. Choosing this asks whether you trust the device, and saving it marks the

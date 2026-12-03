@@ -540,8 +540,10 @@ bool profile_busy(const ScreenProfiles &profiles, uint32_t user, const prospero:
         if (prospero::plays_as(pad) == user && pad.uuid != profiles.uuid) return true;
     }
     for (const auto &profile : seats.profiles) {
-        if (profile.id == user) return profile.signed_in < 0 ||
-            (profile.signed_in > 0 && profile.host == prospero::ProfileFacts::Host::none);
+        // A profile the host holds for another device is that device's (prospero::join_block for a card).
+        if (profile.id == user)
+            return profile.signed_in < 0 || (profile.signed_in > 0 && (profile.host == prospero::ProfileFacts::Host::none ||
+                                                                       profile.host_for != profiles.uuid));
     }
     return true;
 }

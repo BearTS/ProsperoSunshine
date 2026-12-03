@@ -31,15 +31,21 @@ than the one for Windows.
     free, as before, and switching profile works as before.
   - **Can choose freely**, and a device not set yet: the games and the plain "PS5 Screen" stay as in 0.7.0, with a card
     per profile of the console on top, so such a device sees every profile's name and picture, and which are in use. From
-    a game or the plain "PS5 Screen", the host's device's first controller plays as the console's user, as before; from a
-    card, as that profile. A further controller of such a device, and one of another such device while the console's user
+    a game or the plain "PS5 Screen", the host's device's first controller plays as the console's user, as before: the
+    one profile signed in, or the console's first while none is (the host signs it in). While more than one is signed
+    in, the console asked; now that controller only watches, and its player picks a card. From a card, it plays as that
+    profile. A further controller of such a device, and one of another such device while the console's user
     is taken, only watch, and the console tells the player to pick a card or to have the device given its profiles. A
     Quick Play guest, which needed the question, can't be added for now.
   - A card's Quit closes no game (`close_game_on_quit`), also when it comes after the card's stream ended. Picking a card
     while something runs (a game, or a "PS5 Screen" another device streams) makes Moonlight ask to quit it first; while
     another device streams, or with **Quit closes game** off, that closes nothing.
   - A device's keyboard and mouse are its own for every device now, in the profile its first controller plays as: the
-    console's shared ones belong to no profile, and the console asks who uses them too.
+    console's shared ones belong to no profile, and the console asks who uses them too. Without a controller (with
+    `keyboard_mouse_pad = 0`), they sit where its first controller would, and go when its stream ends.
+  - `sunshine.log` and the diagnostic report say at the host's start whether the system library that seats controllers
+    in profiles is up. Without it, a device not set yet still plays as the console's user while one profile is signed
+    in, as before; every other controller waits.
 - **Choosing "Can choose freely" on the web page asks whether you trust the device**, and saving it marks the device
   Trusted. A no goes back to **Only these profiles** with what was ticked. The profiles to tick show only under **Only
   these profiles**.
@@ -54,7 +60,9 @@ than the one for Windows.
   starts now. And as the host can't see whether the console asks, a controller whose bind answers later than 2 ms after
   its add is taken off again at once and added anew, once; late twice, it stays off until the next press. That is in
   time: the question only comes up 60 to 95 ms after the add, never did for a controller gone after 8 ms, and one that
-  was up went 10 to 20 ms after its controller (`pad_race_probe`, 10.20). The same for a device's own keyboard and mouse.
+  was up went 10 to 20 ms after its controller (`pad_race_probe`, 10.20). The same for a device's own keyboard and mouse,
+  which stay off for a second when late twice. The host's controller of a device not set yet is seated this way too:
+  before, the console only gave it the profile without asking while exactly one was signed in.
 
 ## 0.7.0 (2026-11-30)
 

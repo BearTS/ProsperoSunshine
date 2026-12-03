@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Who is the host among the virtual pads (GitHub issue 15). The host's pad plays as the console's user and has PS and
-// Create; every other pad is a guest, a player the console asks about, who can only play. The role belongs to a paired
+// Who is the host among the virtual pads (GitHub issue 15). The host's pad has PS and Create, and on a device without
+// profiles of its own it plays as the console's user; every other pad is a guest, who can only play. Nobody gets the
+// console's question: each pad is seated in its profile by the host (input_seats_ps5.cpp). The role belongs to a paired
 // device, not to a slot:
 // - While no pad is attached, the role is free, and the device whose pad attaches first takes it.
 // - One pad holds it at a time: a second controller on the host's device is a guest like any other.
