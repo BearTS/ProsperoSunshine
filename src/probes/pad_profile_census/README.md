@@ -4,6 +4,10 @@ Read-only observations of Mbus controller ownership, independently of system log
 of the version 3.2 probe exercised on a PS5 Pro with firmware **10.20** on 2026-12-03. It does not change the host's
 admission rules. The profile enumeration and `logged_in` query are kept separate from controller ownership.
 
+**Hardware and firmware coverage is limited to that PS5 Pro on 10.20.** The probe has **not been tested on a standard
+PS5**, and has **not been tested on any firmware other than 10.20**, on either model. The results below are not a
+compatibility claim for other consoles or firmware versions.
+
 The probe writes `/data/pad-profile-autonomous-<unix-time>-<pid>.txt`. It samples immediately and every 30 seconds
 through second 270. An independent deadline thread writes `stop reason=duration_limit action=process_exit` and calls
 `_exit` at 300 seconds, without waiting for a blocked observation thread. SIGSEGV/SIGBUS handlers record the signal
