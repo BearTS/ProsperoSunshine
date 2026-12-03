@@ -24,7 +24,7 @@ than the one for Windows.
   as that profile, seated by the host as a device with its own profiles always was. A profile in use, by a controller
   in the room or by another device, carries a red **Spectator only** badge, and a stream started from it only watches:
   the console says so, and the player leaves it and picks another. A name the card's font can't draw (Japanese, Chinese,
-  Korean) is left off the picture, and Moonlight shows it in the title. Thanks to the contributor of PR 70.
+  Korean) is left off the picture, and Moonlight shows it in the app's name (on hover in Moonlight for PC). Thanks to the contributor of PR 70.
   - **Only these profiles:** a card per ticked profile, in place of the one "PS5 Screen", next to the games. The host
     refuses the one without a profile for such a device, also by an ID a client kept, unless none of its profiles is on
     the console any more. Further controllers, and a game started from the list, join as the next ticked profile that is
@@ -37,9 +37,24 @@ than the one for Windows.
     profile. A further controller of such a device, and one of another such device while the console's user
     is taken, only watch, and the console tells the player to pick a card or to have the device given its profiles. A
     Quick Play guest, which needed the question, can't be added for now.
-  - A card's Quit closes no game (`close_game_on_quit`), also when it comes after the card's stream ended. Picking a card
-    while something runs (a game, or a "PS5 Screen" another device streams) makes Moonlight ask to quit it first; while
-    another device streams, or with **Quit closes game** off, that closes nothing.
+  - A card's Quit closes no game (`close_game_on_quit`), also when it comes after the card's stream ended.
+- **Moonlight shows a running app only on the device that streams it**, and a game left running after its stream
+  (`close_game_on_quit`) only on the device that started it. Every other device sees nothing running, and picking the
+  game another device streams, or "PS5 Screen", joins that stream, as Resume did. With every device seeing what ran,
+  Moonlight asked to quit it before it started a profile's "PS5 Screen", and on Yes it showed "The running game wasn't
+  started by this PC" and started nothing; and a device trusted with every app closed a game another device had left
+  running, with that device's unsaved progress. What changes against 0.7.0:
+  - A second player clicks the game, or "PS5 Screen", instead of Resume; on iOS and Android a plain tap, where the
+    menu had "Resume App" or "Resume Session".
+  - A device trusted with every app no longer quits another device's left game from its list, which no longer shows it.
+    A trusted device that joined the game still closes it when it quits as the last one streaming.
+  - The device that started a game doesn't see it running while another device streams it: picking it joins, and its
+    Quit no longer ends in Moonlight's "wasn't started by this PC" error. Once the game is left running again, it shows
+    there with Resume and Quit as before.
+  - Picking another game while one runs is refused with a message that names the running one and says to pick it to
+    join, in place of "An app is already running on this host".
+  - serverinfo over HTTPS says FREE to a paired device without a stream of its own while another device streams; over
+    plain HTTP it still tells everybody what runs.
   - A device's keyboard and mouse are its own for every device now, in the profile its first controller plays as: the
     console's shared ones belong to no profile, and the console asks who uses them too. Without a controller (with
     `keyboard_mouse_pad = 0`), they sit where its first controller would, and go when its stream ends.
