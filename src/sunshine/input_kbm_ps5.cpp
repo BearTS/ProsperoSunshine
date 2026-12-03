@@ -279,7 +279,7 @@ static Device *add_kbm_device(input_raw_t &input, kbm_t &kbm, Device *&device, u
         }
         // Late: added once more at once (prospero::seat_again), the bus has settled by then.
     }
-    late.late_twice(now);
+    late.late_twice(std::chrono::steady_clock::now());  // off for late_retry_gap from now, not from before the two tries
     BOOST_LOG(warning) << "PS5 virtual "sv << what
                        << " of a device's profile: its bind came late twice; it stays off until its device's controller is "
                           "seated again, or for a second"sv;
