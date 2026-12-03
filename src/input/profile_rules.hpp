@@ -32,6 +32,13 @@ struct ProfileUse {
     bool for_other_device = false;       // ... for another device, which may come back to it (HostProfiles::for_other_device)
 };
 
+// A controller of the host's that the console seated, not the host (one added unbound while libSceMbus wasn't up,
+// unbound_ok), holds the profile the bus says it plays as (ProfileUse::held_by_host): against any other controller, and
+// against another device's keyboard and mouse. Not against its own device's keyboard and mouse, which play beside it as
+// beside a controller the host seated: after a restart in the middle of a stream libSceMbus can come up a moment after
+// such a controller was added, and its keys then go to its device's own keyboard, seated where it plays.
+inline bool unseated_pad_holds(bool same_device, bool for_own_kbm) { return !(same_device && for_own_kbm); }
+
 // Why a controller can't join a profile now; none when it can.
 enum class JoinBlock { none, held, signed_in_elsewhere, unknown };
 

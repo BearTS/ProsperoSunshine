@@ -355,5 +355,9 @@ int main() {
         assert(got.choice == ConsoleUser::first && got.user == first);
     }
 
+    // A controller the console seated (added without libSceMbus) holds its profile against everyone but its own device's
+    // keyboard and mouse.
+    assert(unseated_pad_holds(false, false) && unseated_pad_holds(true, false) && unseated_pad_holds(false, true));
+    assert(!unseated_pad_holds(true, true));
     return 0;
 }

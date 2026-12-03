@@ -124,11 +124,13 @@ bool seat_taken(const input_raw_t &input, int nr, uint32_t user) {
 
 // Whether one of the host's pads without a seat of the host's (pad nr aside) plays as the profile, by the console's bus:
 // the console gave it the profile, at its question or because it was the only one signed in without a controller.
-// unknown when the bus doesn't say who one of them plays as. Caller holds input.mutex.
-prospero::Answer unseated_pad_plays_as(const input_raw_t &input, uint32_t user, int nr = -1) {
+// unknown when the bus doesn't say who one of them plays as. kbm_of: the device whose own keyboard and mouse ask, whose
+// own such pads don't count (prospero::unseated_pad_holds); empty for a pad, and for signing out. Caller holds input.mutex.
+prospero::Answer unseated_pad_plays_as(const input_raw_t &input, uint32_t user, int nr = -1, const std::string &kbm_of = {}) {
     auto answer = prospero::Answer::no;
     for (int m = 0; m < MAX_GAMEPADS; ++m) {
         if (m == nr || !input.pads[m] || input.seat[m]) continue;
+        if (!kbm_of.empty() && !prospero::unseated_pad_holds(input.owner[m] == kbm_of, true)) continue;
         uint32_t owner = 0;
         if (ps_profile_owner(ps_pad_device_id(input.pads[m]), &owner) != 0)
             answer = prospero::Answer::unknown;
@@ -142,10 +144,11 @@ prospero::Answer unseated_pad_plays_as(const input_raw_t &input, uint32_t user, 
 // the console whether it is signed in. A pad of the host's holds it when the host seated it there, and also when the
 // console gave it the profile: a pad added without libSceMbus (prospero::unbound_ok) plays as the one profile signed in,
 // and a seat for another pad would take it away from that pad without a word. While the bus doesn't say who such a pad
-// plays as, the profile counts as free, as before.
-prospero::ProfileUse profile_use(const input_raw_t &input, int nr, uint32_t user, const std::string &cert) {
+// plays as, the profile counts as free, as before. for_kbm: the device's own keyboard and mouse ask (padless_kbm_seat).
+prospero::ProfileUse profile_use(const input_raw_t &input, int nr, uint32_t user, const std::string &cert, bool for_kbm = false) {
     const int signed_in = ps_profile_signed_in(user);
-    return {seat_taken(input, nr, user) || unseated_pad_plays_as(input, user, nr) == prospero::Answer::yes,
+    return {seat_taken(input, nr, user) ||
+                unseated_pad_plays_as(input, user, nr, for_kbm ? cert : std::string()) == prospero::Answer::yes,
             signed_in < 0 ? prospero::Answer::unknown
             : signed_in   ? prospero::Answer::yes
                           : prospero::Answer::no,
@@ -421,14 +424,13 @@ bool kbm_sits_in(const input_raw_t &input, uint32_t user) {
 // A device's own keyboard and mouse while none of its controllers sits in a profile (keyboard_mouse_pad = 0 and a
 // client without a gamepad, or before its controller's first press): the profile its first controller would get
 // (prospero::padless_kbm), under the same rules as that controller (add_pad): a card's profile in use gives none, the
-// console's user is joined beside whoever may play as it in the room. One not signed in is signed in for them, as for a
-// controller, and its sign_out_grace starts at once: sign_out_due waits while they sit in it, so it goes once they went
-// and no controller came. After a failed sign-in, none is tried for a while: each borrows SceShellCore's credentials.
+// console's user is joined beside whoever may play as it in the room. Its device's own pad that the console seated
+// doesn't keep them out (prospero::unseated_pad_holds). sign_in: it isn't signed in, which kbm_sign_in does right before
+// the first of them is added, not here: a key that changes nothing, or a keyboard that can't be added, signs nothing in.
 // While libSceMbus isn't up, the console's user's go to the shared ones while the console has one profile signed in
 // (prospero::unbound_ok), as before cards. Caller holds input.mutex.
-uint32_t padless_kbm_seat(input_raw_t &input, const std::string &cert, uint32_t picked, bool &shared) {
-    static std::chrono::steady_clock::time_point sign_in_failed{};
-    shared = false;
+uint32_t padless_kbm_seat(input_raw_t &input, const std::string &cert, uint32_t picked, bool &shared, bool &sign_in) {
+    shared = sign_in = false;
     const auto kind = prospero::padless_kbm(profiles_of(paired_device(cert).uuid), picked);
     if (kind == prospero::PadlessKbm::none) return 0;
     if (ps_profile_bind_ready() != 0) {
@@ -441,27 +443,45 @@ uint32_t padless_kbm_seat(input_raw_t &input, const std::string &cert, uint32_t 
     if (!user) return 0;
     for (int m = 0; card && m < MAX_GAMEPADS; ++m)
         if (input.card_in_use[m] && input.owner[m] == cert && input.picked[m] == picked) return 0;
-    const auto use = profile_use(input, -1, user, cert);
+    const auto use = profile_use(input, -1, user, cert, true);
     auto block = prospero::join_block(use, card);
     if (!card && block == prospero::JoinBlock::signed_in_elsewhere) block = prospero::JoinBlock::none;
     if (block != prospero::JoinBlock::none) return 0;
-    if (use.signed_in == prospero::Answer::no) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now - sign_in_failed < 10s) return 0;
-        const int rc = ps_profile_sign_in(user);
-        note_credential_restore();
-        if (rc) {
-            sign_in_failed = now;
-            BOOST_LOG(error) << "PS5 input: signing in the profile for a device's own keyboard and mouse failed: "sv << rc;
-            return 0;
-        }
-        input.host_profiles.add(user, cert);
-        std::erase_if(input.sign_out_at, [&](const auto &p) { return p.user == user; });
-        input.sign_out_at.push_back({user, now + prospero::sign_out_grace, false});
-        BOOST_LOG(info)
-            << "PS5 input: a profile was signed in for a device's own keyboard and mouse, none of its controllers plays yet"sv;
-    }
+    sign_in = use.signed_in == prospero::Answer::no;
     return user;
+}
+
+// Signs in the profile of a device's own keyboard and mouse (padless_kbm_seat's sign_in) right before the first of them
+// is added, as for a controller, and starts its sign_out_grace at once: sign_out_due waits while they sit in it, so it
+// goes once they went and no controller came. After a failed sign-in, none is tried for a while: each borrows
+// SceShellCore's credentials. Signed in meanwhile by someone else, they wait for the next look (kbm_for_input), which may
+// find it in use. Returns whether they may be added now. Caller holds input.mutex.
+bool kbm_sign_in(input_raw_t &input, kbm_t &kbm) {
+    static std::chrono::steady_clock::time_point sign_in_failed{};
+    if (!kbm.sign_in) return true;
+    const int signed_in = ps_profile_signed_in(kbm.user);
+    if (signed_in != 0) {
+        if (signed_in < 0 || !input.host_profiles.knows(kbm.user) || input.host_profiles.for_other_device(kbm.user, kbm.owner))
+            return false;
+        kbm.sign_in = false;  // the host signed it in meanwhile, for a controller of the device
+        return true;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - sign_in_failed < 10s) return false;
+    const int rc = ps_profile_sign_in(kbm.user);
+    note_credential_restore();
+    if (rc) {
+        sign_in_failed = now;
+        BOOST_LOG(error) << "PS5 input: signing in the profile for a device's own keyboard and mouse failed: "sv << rc;
+        return false;
+    }
+    kbm.sign_in = false;
+    input.host_profiles.add(kbm.user, kbm.owner);
+    std::erase_if(input.sign_out_at, [&](const auto &p) { return p.user == kbm.user; });
+    input.sign_out_at.push_back({kbm.user, now + prospero::sign_out_grace, false});
+    BOOST_LOG(info)
+        << "PS5 input: a profile was signed in for a device's own keyboard and mouse, none of its controllers plays yet"sv;
+    return true;
 }
 
 // A seated device whose owner the console changed goes back to its profile at once. That is someone answering "Who's

@@ -45,6 +45,7 @@ namespace platf {
 struct kbm_t {
     std::string owner;  // the device's certificate; empty for the shared ones
     uint32_t user = 0;  // the profile they are seated in; 0 for the shared ones
+    bool sign_in = false;  // user isn't signed in yet: kbm_sign_in does it right before the first of them is added
     ps_keyboard *keyboard = nullptr;
     ps_mouse *mouse = nullptr;
     uint64_t keyboard_bus = 0, mouse_bus = 0;  // the bus ids they were seated by; 0 for the shared ones
@@ -233,10 +234,13 @@ void keep_owners(input_raw_t &input);
 void close_welcome(input_raw_t &input);
 pad_open add_pad(input_raw_t &input, int nr, bool host);
 uint32_t bench_pad(input_raw_t &input, int nr);
-// The profile a device's own keyboard and mouse sit in while none of its controllers does (prospero::padless_kbm), signed
-// in for them if need be; 0 for none. shared: they go to the console's shared ones instead (prospero::kbm_route's
-// shared_fallback). Caller holds input.mutex.
-uint32_t padless_kbm_seat(input_raw_t &input, const std::string &cert, uint32_t picked, bool &shared);
+// The profile a device's own keyboard and mouse sit in while none of its controllers does (prospero::padless_kbm); 0 for
+// none. sign_in: it isn't signed in yet (kbm_sign_in does it). shared: they go to the console's shared ones instead
+// (prospero::kbm_route's shared_fallback). Caller holds input.mutex.
+uint32_t padless_kbm_seat(input_raw_t &input, const std::string &cert, uint32_t picked, bool &shared, bool &sign_in);
+// Signs in a device's own keyboard and mouse's profile where padless_kbm_seat said so, right before the first of them is
+// added; whether they may be added now. Caller holds input.mutex.
+bool kbm_sign_in(input_raw_t &input, kbm_t &kbm);
 // A profile a device's own keyboard or mouse still sits in keeps the host from signing it out (sign_out_due).
 bool kbm_sits_in(const input_raw_t &input, uint32_t user);
 void close_kbm_of_ended_streams(input_raw_t &input, const std::vector<std::string> &streaming);

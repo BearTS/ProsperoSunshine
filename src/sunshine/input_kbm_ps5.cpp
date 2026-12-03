@@ -136,13 +136,14 @@ static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0, b
             first = nr;
         }
     // None of its controllers sits in a profile: where its first one would (padless_kbm_seat), looked at once a second at
-    // most, for whichever thread passes its input on (under input.mutex). A release, or the nudge without keyboard and
-    // mouse of its own yet, signs nothing in: it goes to those it has.
-    bool shared_fallback = false;
+    // most, for whichever thread passes its input on (under input.mutex). Nothing is signed in here: the first device
+    // added signs it in (kbm_sign_in). A release, or the nudge without keyboard and mouse of its own yet, goes to those it
+    // has.
+    bool shared_fallback = false, sign_in = false;
     if (!cert.empty() && !user) {
         struct padless_t {
             uint32_t picked = 0, user = 0;
-            bool shared = false;
+            bool shared = false, sign_in = false;
             std::chrono::steady_clock::time_point at{};
         };
         static std::map<std::string, padless_t> padless;  // by device; ones not looked at for a minute go
@@ -157,12 +158,13 @@ static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0, b
         } else {
             padless_t &entry = padless[cert];
             if (!known || now - entry.at > 1s) {
-                entry.user = padless_kbm_seat(input, cert, picked, entry.shared);
+                entry.user = padless_kbm_seat(input, cert, picked, entry.shared, entry.sign_in);
                 entry.picked = picked;
                 entry.at = now;
             }
             user = entry.user;
             shared_fallback = entry.shared;
+            sign_in = entry.sign_in;
         }
     }
     const auto route = prospero::kbm_route(!cert.empty(), release, user != 0, shared_fallback);
@@ -201,6 +203,9 @@ static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0, b
         input.own.back()->user = user;
         it = std::prev(input.own.end());
     }
+    // Whether its profile still has to be signed in, as last looked at; not for a release, which adds nothing, and never
+    // once one of them is on the console.
+    if (!release && !(*it)->keyboard && !(*it)->mouse) (*it)->sign_in = sign_in;
     return it->get();
 }
 
@@ -256,6 +261,9 @@ static Device *add_kbm_device(input_raw_t &input, kbm_t &kbm, Device *&device, u
                               prospero::LateGuard &late, const char *what, uint64_t type, Open open, Close close, Id id) {
     const auto now = std::chrono::steady_clock::now();
     if (device || failed || !late.may_try(now)) return device;
+    // Its profile is signed in only now, when one of them is about to be added (kbm_sign_in); a sign-in that fails or has
+    // to wait drops this use without marking the device failed.
+    if (kbm.user && !kbm_sign_in(input, kbm)) return nullptr;
     for (int round = 0; round < 2; ++round) {
         if (kbm.user) settle_bus();
         if (const int rc = open(kbm.user ? kbm.user : input.user, &device); rc) {
