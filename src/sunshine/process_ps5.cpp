@@ -21,11 +21,14 @@
 #include "src/process.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -66,12 +69,41 @@ ctx_t make_app(std::string name, int id) {
     return app;
 }
 
+// The app IDs of the titles all_apps() read last, and when. The cards check their IDs against them, and Moonlight asks for
+// every card's picture right after the app list: a fresh look at every title's param.json for each picture held up the
+// HTTPS server, which answers one request at a time. Under their own lock: ANNOUNCE asks from the RTSP thread.
+std::mutex titles_mutex;
+std::vector<int> title_ids;
+std::optional<std::chrono::steady_clock::time_point> titles_read;
+constexpr auto titles_kept = 30s;
+
+void remember_titles(const std::vector<prospero::Title> &titles) {
+    std::vector<int> ids;
+    for (const auto &title : titles) ids.push_back(title.app_id);
+    std::lock_guard lock(titles_mutex);
+    title_ids = std::move(ids);
+    titles_read = std::chrono::steady_clock::now();
+}
+
+// A game installed in the last few seconds may be missing: its ID is checked again once these are older.
+std::vector<int> recent_title_ids() {
+    {
+        std::lock_guard lock(titles_mutex);
+        if (titles_read && std::chrono::steady_clock::now() - *titles_read < titles_kept) return title_ids;
+    }
+    remember_titles(prospero::console_titles());
+    std::lock_guard lock(titles_mutex);
+    return title_ids;
+}
+
 // A game keeps its title ID in cmd.
 std::vector<ctx_t> all_apps() {
     std::vector<ctx_t> apps;
     // Moonlight sorts by name and shows no order of the host's. The space, which it doesn't trim or show, puts this one first.
     apps.push_back(make_app(" PS5 Screen", screen_app_id));
-    for (const auto &title : prospero::console_titles()) {
+    const auto titles = prospero::console_titles();
+    remember_titles(titles);
+    for (const auto &title : titles) {
         auto app = make_app(title.name, title.app_id);
         app.cmd = title.id;
         app.image_path = title.cover.string();
@@ -89,10 +121,15 @@ int list_profile_users(ProfileUsers &users) {
     return std::max(0, ps_console_users(users.data(), static_cast<int>(users.size())));
 }
 
+// The profile's ID and its name: Moonlight keeps a card's picture by its app ID, so a renamed profile gets a new one. A
+// new picture of the profile keeps the ID, and Moonlight may show the old one until its box art is fetched anew.
 uint32_t profile_app_key(const ps_console_user &user) {
     uint32_t hash = 2166136261u;
     for (unsigned int shift = 0; shift < 32; shift += 8) {
         hash = (hash ^ ((user.id >> shift) & 0xffu)) * 16777619u;
+    }
+    for (const char c : std::string_view(user.name, strnlen(user.name, sizeof user.name))) {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
     }
     return hash & profile_app_key_mask;
 }
@@ -103,24 +140,25 @@ int profile_app_id(const ps_console_user &user, bool busy) {
     return static_cast<int>(profile_app_namespace | occupied | profile_app_key(user));
 }
 
+// Whether a profile gets a card: no other profile shares its key, and neither of its IDs is a game's, which keeps its own.
+bool has_card(const ps_console_user &user, const ProfileUsers &users, int count, const std::vector<int> &titles) {
+    const uint32_t key = profile_app_key(user);
+    const auto same_key = [key](const auto &other) { return profile_app_key(other) == key; };
+    if (std::count_if(users.begin(), users.begin() + count, same_key) != 1) return false;
+    return std::none_of(titles.begin(), titles.end(),
+                        [&user](int id) { return id == profile_app_id(user, false) || id == profile_app_id(user, true); });
+}
+
 std::optional<ps_console_user> find_profile_user(int app_id) {
     const auto flags = static_cast<uint32_t>(app_id) & ~(profile_app_occupied | profile_app_key_mask);
     if (flags != profile_app_namespace) return std::nullopt;
     ProfileUsers users{};
     const int count = list_profile_users(users);
     const uint32_t key = static_cast<uint32_t>(app_id) & profile_app_key_mask;
-    std::optional<ps_console_user> found;
-    for (int i = 0; i < count; ++i) {
-        if (profile_app_key(users[i]) != key) continue;
-        if (found) return std::nullopt;
-        found = users[i];
-    }
-    if (!found) return std::nullopt;
-    // Existing game IDs keep priority if they happen to have the same hash.
-    for (const auto &game : prospero::console_titles()) {
-        if (game.app_id == app_id) return std::nullopt;
-    }
-    return found;
+    const auto found =
+        std::find_if(users.begin(), users.begin() + count, [key](const auto &user) { return profile_app_key(user) == key; });
+    if (found == users.begin() + count || !has_card(*found, users, count, recent_title_ids())) return std::nullopt;
+    return *found;
 }
 
 // The settings app ends itself when this file appears. It has to go first: a title started while it is alive once blocked
@@ -363,7 +401,6 @@ void proc_t::resume_left_game() {
 // Ctrl+Alt+Shift+E, so turning the setting on is the consent. Only the device whose launch started the game, or one trusted
 // with every app, closes it (quit_policy.hpp): client_cert is the certificate of the device that sent the /cancel (patch 0028).
 void close_game_on_quit(const std::string &client_cert) {
-    if (profile_screen_client(client_cert)) return;
     if (!config::ps5.close_game_on_quit) return;
     using std::chrono::duration_cast, std::chrono::milliseconds;
     std::string game, starter;
@@ -485,13 +522,13 @@ int fixed_screen_target(const std::string &cert, const prospero::ProfileSet &pro
     const int shown = ps_title_on_screen(title);
     if (shown < 0) return 0;
     if (shown == 0) return screen_app_id;
-    for (const auto &game : prospero::console_titles()) {
-        if (game.id != title) continue;
-        auto app = make_app(game.name, game.app_id);
-        app.cmd = game.id;
-        return app_allowed(cert, app) ? game.app_id : 0;
-    }
-    return 0;
+    // A game of the app list, unless it is hidden from the device.
+    const int app_id = prospero::title_app_id(title);
+    const auto titles = recent_title_ids();
+    if (std::find(titles.begin(), titles.end(), app_id) == titles.end()) return 0;
+    auto app = make_app(title, app_id);
+    app.cmd = title;
+    return app_allowed(cert, app) ? app_id : 0;
 }
 
 // Whether a profile's card says "Spectator only" for this device: what its first controller would find (prospero::join_block
@@ -509,32 +546,42 @@ bool profile_busy(const ScreenProfiles &profiles, uint32_t user, const prospero:
     return true;
 }
 
+// The profiles a device has a card of: those it may play as (prospero::picks_profile) that get one (has_card).
+std::vector<ps_console_user> card_users(const prospero::ProfileSet &set) {
+    if (!prospero::picks_profile(set)) return {};
+    ProfileUsers users{};
+    const int count = list_profile_users(users);
+    const auto titles = recent_title_ids();
+    std::vector<ps_console_user> cards;
+    for (int i = 0; i < count; ++i)
+        if (shows_profile(set, users[i].id) && has_card(users[i], users, count, titles)) cards.push_back(users[i]);
+    return cards;
+}
+
 int profile_card_id(const ScreenProfiles &profiles, uint32_t user) {
     if (!user || !shows_profile(profiles.set, user)) return 0;
     ProfileUsers users{};
     const int count = list_profile_users(users);
     const auto end = users.begin() + count;
     const auto found = std::find_if(users.begin(), end, [user](const auto &entry) { return entry.id == user; });
-    if (found == end) return 0;
-    const auto key = profile_app_key(*found);
-    if (std::count_if(users.begin(), end, [key](const auto &entry) { return profile_app_key(entry) == key; }) != 1) return 0;
-    const int app_id = profile_app_id(*found, profile_busy(profiles, user, platf::seat_facts({user})));
-    return is_profile_screen_id(app_id) ? app_id : 0;
+    if (found == end || !has_card(*found, users, count, recent_title_ids())) return 0;
+    return profile_app_id(*found, profile_busy(profiles, user, platf::seat_facts({user})));
 }
 }  // namespace
 
-// A device that can choose freely, or isn't set yet: its app list is the profiles' cards and nothing else, as a game
-// started from the list would name no profile.
+// A device that can choose freely, or isn't set yet. Its app list has the games and the plain "PS5 Screen" as before, a
+// stream from those playing as the console's user, and a card per profile of the console on top.
 bool profile_screen_client(const std::string &cert) {
     const auto profiles = screen_profiles(cert);
     return profiles && profiles->set.free;
 }
 
-// A device with a list has a card per profile of it in place of the one "PS5 Screen". A device that only watches has
-// no profile to pick and keeps the one.
+// A device with a list has a card per profile of it in place of the plain "PS5 Screen", as long as one of them has a card
+// (a ticked profile may have been deleted on the console since): it never ends up with neither. One that can choose freely
+// keeps the plain one beside its cards, and one that only watches has no profile to pick.
 bool profile_screen_replaces_generic(const std::string &cert) {
     const auto profiles = screen_profiles(cert);
-    return profiles && !profiles->set.free && !profiles->set.users.empty();
+    return profiles && !profiles->set.free && !profiles->set.users.empty() && !card_users(profiles->set).empty();
 }
 
 bool is_profile_screen_id(int app_id) {
@@ -550,29 +597,19 @@ int profile_screen_target(const std::string &cert, uint32_t user) {
     return target;
 }
 
-// The cards of a device's app list: one "PS5 Screen" per profile it may play as (prospero::picks_profile), each under an
-// ID that also says whether the profile is in use, so that Moonlight asks for its picture anew when that changes.
+// The cards of a device's app list: one "PS5 Screen" per profile it may play as (card_users), each under an ID that also
+// says whether the profile is in use, so that Moonlight asks for its picture anew when that changes.
 std::vector<ctx_t> profile_screens(const std::string &cert) {
     const auto profiles = screen_profiles(cert);
-    if (!profiles || !prospero::picks_profile(profiles->set)) return {};
-    ProfileUsers users{};
-    const int count = list_profile_users(users);
-    const auto games = prospero::console_titles();
+    if (!profiles) return {};
+    const auto users = card_users(profiles->set);
+    if (users.empty()) return {};
     std::vector<uint32_t> shown;
-    for (int i = 0; i < count; ++i)
-        if (shows_profile(profiles->set, users[i].id)) shown.push_back(users[i].id);
-    if (shown.empty()) return {};
+    for (const auto &user : users) shown.push_back(user.id);
     const auto seats = platf::seat_facts(shown);
     std::vector<ctx_t> apps;
-    for (int i = 0; i < count; ++i) {
-        const auto &user = users[i];
-        if (!shows_profile(profiles->set, user.id)) continue;
-        const uint32_t key = profile_app_key(user);
-        if (std::count_if(users.begin(), users.begin() + count, [key](const auto &candidate) {
-            return profile_app_key(candidate) == key;
-        }) != 1) continue;
+    for (const auto &user : users) {
         const int app_id = profile_app_id(user, profile_busy(*profiles, user.id, seats));
-        if (std::any_of(games.begin(), games.end(), [app_id](const auto &game) { return game.app_id == app_id; })) continue;
         const auto name = user.name[0] ? std::string(user.name) : "PS5 profile"s;
         apps.push_back(make_app(" PS5 Screen - " + name, app_id));
     }
@@ -585,9 +622,8 @@ uint32_t profile_screen_user(const std::string &cert, int app_id) {
     return user && profiles && shows_profile(profiles->set, user->id) ? user->id : 0;
 }
 
-int profile_screen_in_front(const std::string &cert, uint32_t user) {
-    char running[16] = {};
-    if (!user || ps_title_running(running) <= 0) return 0;
+// What serverinfo names while a card's stream runs: the card's ID as the device's list has it now.
+int profile_screen_card(const std::string &cert, uint32_t user) {
     const auto profiles = screen_profiles(cert);
     return profiles ? profile_card_id(*profiles, user) : 0;
 }

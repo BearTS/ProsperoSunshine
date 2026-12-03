@@ -118,10 +118,16 @@ on, and the device stays paired and can connect again.
 
 ## Streaming
 
-Start **"PS5 Screen"** in Moonlight to stream what the console shows, or pick a game to start it as well. Moonlight lists
-one "PS5 Screen" per console profile, with its picture and name: the one you start is the profile you play as
+Start **"PS5 Screen"** in Moonlight to stream what the console shows, or pick a game to start it as well. Next to them,
+Moonlight lists a "PS5 Screen" per console profile, with its picture and name: start one to play as that profile
 ([Profiles per device](#profiles-per-device)). The console's own question, "Who's using this controller?", doesn't come
 up in a stream: whoever answered it could pick a profile someone is playing as, and the console then takes it from them.
+
+While something runs, a game or a "PS5 Screen" another device streams, Moonlight asks to quit it before it starts a
+profile's "PS5 Screen", as for any other app. While another device streams, quitting ends nothing of theirs, and the
+profile's "PS5 Screen" then joins them. Otherwise, with **Quit closes game** off (the default), it closes nothing either:
+the game goes on, and the profile's "PS5 Screen" shows it. With it on, quitting may close the game (below); answer no and
+resume the game instead.
 
 By default the host never closes a game, because that could lose unsaved progress. Quitting in Moonlight ends the stream, and
 the game keeps running on the console. If another game is open, in front or behind the settings app, picking a game fails
@@ -138,7 +144,8 @@ of the stream when "Quit app on host PC after ending stream" is on. With that op
 Ctrl+Alt+Shift+Q only ends the stream and the game keeps running. On iOS the running game's menu has "Resume App" and "Quit
 App", and another game "Quit Running App and Start"; on Android "Resume Session", "Quit Session" and "Quit Current Game and
 Start". A quit from another device also closes the game and ends the stream there, as with Sunshine on a PC. "PS5 Screen"
-closes nothing.
+closes nothing, and neither does a profile's "PS5 Screen": a Quit from a device whose last stream started from one leaves
+the game running, also once that stream has ended.
 
 **PS button:** Moonlight's on-screen controller on a phone has none, so holding Select for half a second sends it. A
 short press of Select sends Create when you let go, which means Create cannot be held. To get a plain Create button
@@ -150,11 +157,13 @@ once: Menu alone is Options at once. A DualSense or DualShock 4 on the client se
 on an Xbox Series controller's Share button, that is the touchpad click too; Moonlight for Windows doesn't, as Windows
 keeps it for the Game Bar.
 
-**Several controllers on one device:** every controller on a Moonlight client is a player of its own. The first one
-plays as the profile picked in Moonlight, and each further one joins as the next of the device's own profiles once it
-is first used (a device that can choose freely has none for it: give a device you play on with two controllers its
-profiles): a controller the client announces but never uses (Steam Input's virtual one next to the real one, the
-on-screen controls) doesn't appear on the console at all. Two people on one PC need one
+**Several controllers on one device:** every controller on a Moonlight client is a player of its own. From a profile's
+"PS5 Screen" the first one plays as that profile. From a game or the plain "PS5 Screen" it plays as the first of the
+device's own profiles that is free, or, on a device without a list of its own, as the console's user if the device is
+the host (below). Each further one joins as the next of the device's own profiles once it is first used. A device that
+can choose freely, or isn't set yet, has none for it: that controller only watches, and the console says so (give a
+device you play on with two controllers its profiles). A controller the client announces but never uses (Steam Input's
+virtual one next to the real one, the on-screen controls) doesn't appear on the console at all. Two people on one PC need one
 Moonlight with both controllers connected, not two clients. Measured here with the test client (two pads on one device),
 and a contributor played with two controllers on one Moonlight client on 10.20.
 
@@ -238,7 +247,7 @@ right after pairing, and **Devices** changes it later; the app only says that it
   on the console, as a controller in the room may play as it: sign it out there first. Its "PS5 Screen" then carries a
   red **Spectator only** badge, and a stream started from it only watches: the console says so, and the player leaves
   the stream and picks another profile. A controller beyond the device's profiles doesn't join, and the console says
-  why.
+  why. Should none of its profiles be on the console any more, the device gets the plain "PS5 Screen" back.
   - With a controller, the device's keyboard and mouse are its own, in the profile that controller plays as: they type
     into text fields as that profile, and the console doesn't ask who uses them.
   - Without one, they play as a controller of their own ([Keyboard and mouse as a controller](#keyboard-and-mouse-as-a-controller)).
@@ -247,15 +256,22 @@ right after pairing, and **Devices** changes it later; the app only says that it
 - **Watching only:** with none ticked, Devices marks the device **Spectator**. It streams but doesn't play: the console
   shows "<device> joined as a spectator", and its controllers, keyboard and mouse don't join. Give it a profile while it
   streams and the console tells it at once; its next press joins as it, without reconnecting.
-- **Can choose freely** (marked Risky): any profile can be picked, yours too. Moonlight's list is then one "PS5 Screen"
-  per profile of the console and nothing else: the device plays as the one it starts, the same way as above, and starts
-  its games from the console's home screen. A profile in use carries **Spectator only**. A further controller of such a
-  device has no profile and doesn't join, and there is none to switch to: to play as another, leave the stream and pick
-  it. Choosing this asks whether you trust the device, and saving it marks the device **Trusted**; a no goes back to
-  **Only these profiles** with what was ticked. Devices paired before profiles, and those not set yet, work like this
-  too. Overview warns about the ones you haven't trusted; **Don't show again** stops it for those devices, and Devices
-  still marks them Risky. Tap a device's badge in **Devices** for why it is risky and **I trust this device**: it then
-  shows **Trusted**, the notice leaves it out, and its badge has **Stop trusting**.
+- **Can choose freely** (marked Risky): any profile can be picked, yours too. Moonlight's list keeps the games and the
+  plain "PS5 Screen", and adds a "PS5 Screen" per profile of the console, so such a device sees every profile's name
+  and picture, and which are in use, before it streams. From a profile's "PS5 Screen" it plays as that profile, the same
+  way as above, and a profile in use carries **Spectator only**. From a game or the plain "PS5 Screen" its first
+  controller plays as the console's user, as before, when the device is the host ([Only the host has PS and
+  Create](#streaming)). Nobody gets the console's question: a further controller of such a device, and one of another
+  such device while the console's user is taken, only watch, and the console tells the player to pick a profile's "PS5
+  Screen" in Moonlight or to have the device given its profiles on the web page. There is no profile to switch to: to play
+  as another, leave the stream and pick it. Choosing this asks whether you trust the device, and saving it marks the
+  device **Trusted**; a no goes back to **Only these profiles** with what was ticked. Devices paired before profiles, and
+  those not set yet, work like this too. Overview warns about the ones you haven't trusted; **Don't show again** stops it
+  for those devices, and Devices still marks them Risky. Tap a device's badge in **Devices** for why it is risky and **I
+  trust this device**: it then shows **Trusted**, the notice leaves it out, and its badge has **Stop trusting**.
+
+A renamed profile gets a new "PS5 Screen" in Moonlight. After a new profile picture, Moonlight may keep showing the old one
+until it fetches the app pictures anew.
 
 **Switching profile:** a player on a device with more than one profile switches to its next free one with
 **Ctrl+Backspace** on a keyboard, or by holding **L1+L2+R1+R2** for two seconds on a controller. The console shows "<old>
@@ -338,8 +354,8 @@ A device without a controller plays with its keyboard and mouse: they become a c
 other. If you already play with keyboard and mouse on a PC, it should feel familiar: W A S D move, the mouse turns the
 camera, the mouse buttons are the triggers, Esc pauses. The controller appears with the first key or mouse button that is
 one of its buttons; moving the mouse or turning the wheel alone doesn't add it, so someone who only watches takes no player
-slot. Like any controller, it plays as a profile of its device: the one picked in Moonlight, or the next of the
-device's own.
+slot. Like any controller, it plays as a profile of its device: the one picked in Moonlight, the next of the device's
+own, or the console's user from a game or the plain "PS5 Screen" on a host device without a list of its own (see above).
 
 | Keys (every profile) | Controller |
 |---|---|
@@ -581,10 +597,11 @@ If you try it from outside, an issue with `sunshine.log` and what happened helps
   ranges, a further device joins the one with its codec and dynamic range and gets that channel's mode, and one whose
   Moonlight still asks for another dynamic range is refused with a message; one set to H.264 can't join while both run
   HEVC. A device asking for more than 1080p gets 1080p on the second channel. A stream that joined keeps the mode when the
-  device holding the channel leaves. A contributor played with four players on 10.20. Each device's
-  controller plays as the profile picked in Moonlight for its stream, and a further one on the same client as the next of
-  that device's own profiles ([Profiles per device](#profiles-per-device)); the console asks nobody who uses a
-  controller, so a Quick Play guest can't be added for now. The console sends one copy of the
+  device holding the channel leaves. A contributor played with four players on 10.20. Each device's controller plays as
+  the profile picked in Moonlight for its stream, and a further one on the same client as the next of that device's own
+  profiles; from a game or the plain "PS5 Screen", a device without a list of its own plays as the console's user only
+  on the host's device, and watches otherwise ([Profiles per device](#profiles-per-device)). The console asks nobody who
+  uses a controller, so a Quick Play guest can't be added for now. The console sends one copy of the
   stream per player, so a friend over the internet doubles its upload. While another device streams, quitting the app in
   Moonlight ends only your own stream; the last one to quit ends the app. A new stream from the same device replaces its
   old one. Measured here on 13.00 with the test client and a guest.

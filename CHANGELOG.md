@@ -2,15 +2,17 @@
 
 ## Unreleased
 
-Tried on a PS5 Pro with 10.20 (`STATUS.md`). By the owner, with Moonlight for Windows (its keyboard as the controller)
-and a DualSense at the console in a game: a stream started from the card of the profile in use only watches while the
-DualSense keeps playing; one started from a free profile's card plays as it without the console's question, also when
-left and entered again. With test clients: two devices that can choose freely, where the second finds the first one's
-profile marked in use, only watches from its card and plays from another one's beside it; a device with two profiles
-of its own (its two cards and the games, the plain "PS5 Screen" refused by its ID, playing from its second card over a
-game, a second controller, switching); a spectator; Quit from a card with a game open; the own keyboard and mouse of a
-device that can choose freely; and, with the bind delayed on purpose, a controller bound late going off again before
-the question shows. Not tried yet: 13.00, and Moonlight clients other than the one for Windows.
+Tried on a PS5 Pro with 10.20 (`STATUS.md`) by the contributor of PR 70, before the change below for devices that can
+choose freely or aren't set yet: with Moonlight for Windows (its keyboard as the controller) and a DualSense at the
+console in a game, a stream started from the card of the profile in use only watches while the DualSense keeps playing;
+one started from a free profile's card plays as it without the console's question, also when left and entered again.
+With test clients: two devices that can choose freely, where the second finds the first one's profile marked in use,
+only watches from its card and plays from another one's beside it; a device with two profiles of its own (its two cards
+and the games, the plain "PS5 Screen" refused by its ID, playing from its second card over a game, a second controller,
+switching); a spectator; Quit from a card with a game open; the own keyboard and mouse of a device that can choose
+freely; and, with the bind delayed on purpose, a controller bound late going off again before the question shows. Not
+tried yet: the games and the plain "PS5 Screen" beside the cards for those devices, 13.00, and Moonlight clients other
+than the one for Windows.
 
 ### Changed
 
@@ -21,13 +23,21 @@ the question shows. Not tried yet: 13.00, and Moonlight clients other than the o
   Screen" per profile the device may play as, with the profile's picture and name, and a stream started from one plays
   as that profile, seated by the host as a device with its own profiles always was. A profile in use, by a controller
   in the room or by another device, carries a red **Spectator only** badge, and a stream started from it only watches:
-  the console says so, and the player leaves it and picks another.
+  the console says so, and the player leaves it and picks another. A name the card's font can't draw (Japanese, Chinese,
+  Korean) is left off the picture, and Moonlight shows it in the title. Thanks to the contributor of PR 70.
   - **Only these profiles:** a card per ticked profile, in place of the one "PS5 Screen", next to the games. The host
-    refuses the one without a profile for such a device, also by an ID a client kept. Further controllers, and a game
-    started from the list, join as the next ticked profile that is free, as before, and switching profile works as before.
-  - **Can choose freely**, and a device not set yet: a card per profile of the console and nothing else, so games are
-    started from the console's home screen. A further controller of such a device doesn't join, as the card names one
-    profile. A Quick Play guest, which needed the question, can't be added for now.
+    refuses the one without a profile for such a device, also by an ID a client kept, unless none of its profiles is on
+    the console any more. Further controllers, and a game started from the list, join as the next ticked profile that is
+    free, as before, and switching profile works as before.
+  - **Can choose freely**, and a device not set yet: the games and the plain "PS5 Screen" stay as in 0.7.0, with a card
+    per profile of the console on top, so such a device sees every profile's name and picture, and which are in use. From
+    a game or the plain "PS5 Screen", the host's device's first controller plays as the console's user, as before; from a
+    card, as that profile. A further controller of such a device, and one of another such device while the console's user
+    is taken, only watch, and the console tells the player to pick a card or to have the device given its profiles. A
+    Quick Play guest, which needed the question, can't be added for now.
+  - A card's Quit closes no game (`close_game_on_quit`), also when it comes after the card's stream ended. Picking a card
+    while something runs (a game, or a "PS5 Screen" another device streams) makes Moonlight ask to quit it first; while
+    another device streams, or with **Quit closes game** off, that closes nothing.
   - A device's keyboard and mouse are its own for every device now, in the profile its first controller plays as: the
     console's shared ones belong to no profile, and the console asks who uses them too.
 - **Choosing "Can choose freely" on the web page asks whether you trust the device**, and saving it marks the device

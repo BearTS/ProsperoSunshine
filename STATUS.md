@@ -112,20 +112,21 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
 
 ### Profilkarten statt der Frage der Konsole (2026-12-02, 10.20, Debug-Builds `cards1` bis `cards4` aus dem Speicher, nicht veröffentlicht)
 
-PS5 Pro mit 10.20. Der Besitzer mit Moonlight für Windows (Tastatur als Controller) und einem DualSense an der Konsole in
-einem Spiel; dazu die Testclients ohne Fenster (`mlharness`, virtuelle Controller, je ein gepaartes Gerät mit freier
-Wahl, ohne Einstellung, mit zwei eigenen Profilen und als Zuschauer) und das Kernel-Log der Konsole. Noch nicht auf 13.00.
+PS5 Pro mit 10.20, die Läufe eines Mitwirkenden: er mit Moonlight für Windows (Tastatur als Controller) und einem
+DualSense an der Konsole in einem Spiel; dazu seine Testclients ohne Fenster (`mlharness`, virtuelle Controller, je ein
+gepaartes Gerät mit freier Wahl, ohne Einstellung, mit zwei eigenen Profilen und als Zuschauer) und das Kernel-Log der
+Konsole. Noch nicht auf 13.00.
 
 - **Ausgangslage (0.7.0-debug):** Ein Gerät mit freier Wahl bekam die Frage der Konsole und beantwortete sie mit dem
   Profil, das der DualSense spielte: `#LOGIN MGR# sceMbusDisconnectDevice` auf den DualSense, `REMOVED`, das Pad des
-  Streams bekam das Profil. Nach dem Wiederverbinden nahm das Spiel laut Besitzer nur die Eingabe des Streams, bis der
-  Stream endete.
+  Streams bekam das Profil. Nach dem Wiederverbinden nahm das Spiel laut dem Mitwirkenden nur die Eingabe des Streams,
+  bis der Stream endete.
 - **Karte eines belegten Profils:** „not added: the profile its stream was started for is in use“, der Stream schaut zu,
-  der DualSense spielt weiter (Besitzer, zweimal). Mit zwei Testclients mit freier Wahl dasselbe: Der zweite sieht die
-  Karte des ersten als belegt, schaut von ihr aus nur zu, der erste spielt weiter; von der Karte eines anderen Profils
+  der DualSense spielt weiter (der Mitwirkende, zweimal). Mit zwei Testclients mit freier Wahl dasselbe: Der zweite sieht
+  die Karte des ersten als belegt, schaut von ihr aus nur zu, der erste spielt weiter; von der Karte eines anderen Profils
   spielt er daneben, und die Liste des ersten zeigt dieses dann als belegt (zwei Läufe, je 14 Prüfpunkte).
 - **Karte eines freien Profils:** Der Host meldet es an und setzt das Pad hinein, im Kernel-Log „[onDeviceAdded] Assigned
-  device userId“, keine Frage; ebenso beim erneuten Verbinden. Der Besitzer spielte so als zweiter Spieler neben dem
+  device userId“, keine Frage; ebenso beim erneuten Verbinden. Der Mitwirkende spielte so als zweiter Spieler neben dem
   DualSense.
 - **Gerät mit zwei eigenen Profilen:** Seine Liste hat zwei Karten und die Spiele, kein „PS5 Screen“ ohne Profil; nach
   dessen ID gefragt: abgelehnt. Auf dem Startbildschirm wird die Karte eines Profils ohne Konsolenmenüs abgelehnt. Mit
@@ -154,7 +155,7 @@ Wahl, ohne Einstellung, mit zwei eigenen Profilen und als Zuschauer) und das Ker
   Maus im Profil des Controllers („attached in its device's profile“), drei Geräte, dreimal „Assigned“, keine Frage.
 - **Stopps des Hosts:** viermal über `QUIT`, jedes Mal `exit_value=0`.
 - **Webseite:** Der Dialog für die Profile (Rückfrage bei freier Wahl, zurück zur Liste bei Nein, „Trusted“ beim
-  Speichern) lief gegen `tools/web_mock.py`; auf der Konsole bediente ihn der Besitzer.
+  Speichern) lief gegen `tools/web_mock.py`; auf der Konsole bediente ihn der Mitwirkende.
 
 ### Release 0.7.0 auf der Konsole, lokaler Build (2026-11-30, 13.00)
 

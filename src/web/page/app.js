@@ -1313,10 +1313,10 @@ function profilesOf(text, trusted = false) {
   const p = parseProfiles(text);
   if (!p.set || p.free) {
     const line = p.set ? 'can choose any profile on the console'
-      : 'not set yet, any profile can be picked in Moonlight';
+      : 'not set yet, can choose any profile in Moonlight';
     const how = p.set
       ? 'Whoever holds this device can pick any profile on the console in Moonlight, yours included, and load, overwrite or delete its saves.'
-      : 'Until its profiles are chosen, this device works as "Can choose freely": Moonlight shows a PS5 Screen for every profile, and any can be picked, yours included.';
+      : 'Until its profiles are chosen, this device works as "Can choose freely": Moonlight shows a PS5 Screen for every profile on top of the games, and any can be picked, yours included.';
     if (trusted) return { text: line, badge: 'Trusted', badgeClass: 'trusted', trusted: true, why: `You trust this device: it also sees the apps hidden in Apps. ${how}` };
     return { text: line, badge: p.set ? 'Risky' : 'profiles not set', badgeClass: p.set ? 'risky' : 'unset', trusted: false,
       why: `${how} Choose its profiles to limit it, or trust it if it's yours.` };
@@ -1337,7 +1337,7 @@ function profilesSummary(form) {
   $('profiles-list').hidden = free;
   const names = ticked.filter((i) => i.value !== 'guest').map((i) => i.dataset.label);
   if (free) {
-    box.textContent = 'Anyone using this device can play as any profile on this console, picked in Moonlight. Choose this only for a device you trust as much as the console itself.';
+    box.textContent = 'Anyone using this device can play as any profile on this console, picked in Moonlight, or as the console\'s own user from a game. Choose this only for a device you trust as much as the console itself.';
   } else if (!names.length) {
     box.textContent = 'No profile: this device can watch, but its controllers don\'t join the game.';
   } else if (names.length === 1) {
@@ -1388,8 +1388,8 @@ async function editProfiles(device, afterPairing = false, trusted = false) {
   (current.free ? freeOption : listOption).checked = true;
   $('profiles-later').textContent = afterPairing ? 'Decide later' : 'Cancel';
   profilesSummary(form);
-  // Asked once per dialog, and not for a device that is trusted and free already.
-  let trustAccepted = current.free && trusted;
+  // Asked once per dialog, and not for a device that is trusted already.
+  let trustAccepted = trusted;
   const confirmFree = () => {
     if (!freeOption.checked || trustAccepted) return true;
     trustAccepted = confirmTrust(device, true);

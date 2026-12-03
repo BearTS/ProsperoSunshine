@@ -745,7 +745,7 @@ void Host::do_pin(const Job &job)
             ++state_.paired_serial;
         }
         read_files();
-        // Its profiles are chosen on the web page only, for now: until then the console asks who uses each controller.
+        // Its profiles are chosen on the web page only, for now: until then it plays as a device that can choose freely.
         finish("Paired with " + (job.c.empty() ? job.a : job.c) + ". Choose its profiles on the web page.", true);
     }
     else
