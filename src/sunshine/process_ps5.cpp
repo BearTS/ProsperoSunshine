@@ -368,8 +368,9 @@ void proc_t::terminate() {
 }
 
 // With close_game_on_quit, the game a session started stays listed as running after the stream (serverinfo, /resume) while
-// it is in front, as upstream keeps its app: Moonlight then offers Resume and Quit for it, and Quit sends /cancel. running()
-// still turns 0 when the stream ends, which is what removes the virtual pads (patch 0006).
+// it is in front, as upstream keeps its app: Moonlight then offers Resume and Quit for it, and Quit sends /cancel. Over
+// HTTPS, serverinfo names it only to the device that started it (game_left_by); another device joins it by picking it.
+// running() still turns 0 when the stream ends, which is what removes the virtual pads (patch 0006).
 int game_left_running() {
     if (!config::ps5.close_game_on_quit) return 0;
     std::lock_guard lock(quit_mutex);
@@ -384,15 +385,37 @@ int game_left_running() {
     return session_app_id;
 }
 
-void proc_t::resume_left_game() {
-    if (placebo || !game_left_running()) return;
+// The game left running, only for the device whose launch started it (or found it in front): serverinfo names it to that
+// device alone (running_view.hpp). One look under the lock, so that the game and its starter belong together.
+int game_left_by(const std::string &client_cert) {
+    if (!config::ps5.close_game_on_quit || client_cert.empty()) return 0;
     std::lock_guard lock(quit_mutex);
-    if (!session_app_id) return;
+    if (session_game.empty() || session_game_cert != client_cert) return 0;
+    char running[16] = {};
+    if (ps_title_running(running) <= 0 || session_game != running) return 0;
+    return session_app_id;
+}
+
+bool proc_t::resume_left_game() {
+    if (placebo || !game_left_running()) return false;
+    std::lock_guard lock(quit_mutex);
+    if (!session_app_id) return false;
     _app_id = session_app_id;
     _app = session_app;
     _app_launch_time = std::chrono::steady_clock::now();
     placebo = true;
     BOOST_LOG(info) << "Session app ["sv << _app.name << "] resumed"sv;
+    return true;
+}
+
+// Why a /launch doesn't start its app while another runs for a stream: picking what runs joins it (launch_refusal.hpp).
+std::string running_refusal(const std::string &client_cert) {
+    const int running = proc.running();
+    if (running == screen_app_id) return prospero::running_refusal({}, true);
+    const std::string id = std::to_string(running);
+    for (const auto &app : all_apps())
+        if (app.id == id) return prospero::running_refusal(app_allowed(client_cert, app) ? app.name : std::string(), false);
+    return prospero::running_refusal({}, false);
 }
 
 // Moonlight's Terminate App or Quit (/cancel, patch 0010), never a session's end or the host's shutdown. With
