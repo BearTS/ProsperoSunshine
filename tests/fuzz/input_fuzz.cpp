@@ -226,7 +226,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 host.add(user, device);
                 FUZZ_CHECK(host.signed_in_by_host(user) && host.device_of(user) == device);
                 break;
-            case 1: host.keep(user); break;
+            case 1:
+                host.keep(user);
+                // A kept one is held for no device.
+                FUZZ_CHECK(host.device_of(user).empty() && !host.for_other_device(user, device));
+                break;
             case 2:
                 host.seat(user, device);
                 if (host.knows(user)) FUZZ_CHECK(host.device_of(user) == device);
@@ -237,6 +241,24 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 break;
             }
             for (const uint32_t u : host.kept) FUZZ_CHECK(!host.signed_in_by_host(u));
+        }
+        // The console's user is never a profile the host holds for another device, and only one it names in eligible (or
+        // the console's first while none is signed in).
+        ConsoleUserPick console;
+        {
+            const std::string &device = devices[in.ConsumeIntegralInRange<size_t>(0, 2)];
+            std::vector<uint32_t> listed;
+            const size_t listed_count = in.ConsumeIntegralInRange<size_t>(0, 4);
+            for (size_t i = 0; i < listed_count; ++i) listed.push_back(set.users[in.ConsumeIntegralInRange<size_t>(0, 5)]);
+            const int count = in.ConsumeIntegralInRange<int>(-1, 4);
+            const uint32_t first = in.ConsumeBool() ? set.users[0] : 0;
+            console = console_user(listed, count, host, device, first);
+            if (console.user) FUZZ_CHECK(!host.for_other_device(console.user, device));
+            for (const uint32_t u : console.eligible) FUZZ_CHECK(!host.for_other_device(u, device));
+            if (console.choice == ConsoleUser::one) FUZZ_CHECK(console.eligible.size() == 1 && console.user == console.eligible[0]);
+            if (console.choice == ConsoleUser::first) FUZZ_CHECK(count == 0 && console.user == first);
+            if (console.choice != ConsoleUser::one && console.choice != ConsoleUser::first) FUZZ_CHECK(console.user == 0);
+            if (count < 0) FUZZ_CHECK(console.choice == ConsoleUser::unknown);
         }
         (void)kbm_route(in.ConsumeBool(), in.ConsumeBool(), in.ConsumeBool(), in.ConsumeBool());
         {
@@ -250,7 +272,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             if (plan.kind == JoinPlan::Kind::card) FUZZ_CHECK(plan.order.size() == 1 && may_play_as(devset, plan.order[0]));
             if (plan.kind == JoinPlan::Kind::console_user) FUZZ_CHECK(!picked && is_host && !devset);
             (void)padless_kbm(devset, picked);
-            (void)handover_keeps(devset, picked, switched, last, in.ConsumeIntegral<uint32_t>());
+            const uint32_t seat = in.ConsumeBool() ? console.user : in.ConsumeIntegral<uint32_t>();
+            const bool keeps = handover_keeps(devset, picked, switched, seat, console);
+            // Without a profile picked, a device that can choose freely keeps it where it plays as the console's user.
+            if (!picked && !devset && (seat == 0 || seat == console.user)) FUZZ_CHECK(keeps);
         }
     }
     return 0;

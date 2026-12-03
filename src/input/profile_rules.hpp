@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -28,7 +29,7 @@ struct ProfileUse {
     bool held_by_host = false;           // one of the host's controllers sits in it, of this device or another
     Answer signed_in = Answer::unknown;  // on the console
     bool host_signed_in = false;         // the host signed it in itself, so it knows who plays as it
-    bool for_other_device = false;       // ... for another device, which may come back to it (HostProfiles::device_of)
+    bool for_other_device = false;       // ... for another device, which may come back to it (HostProfiles::for_other_device)
 };
 
 // Why a controller can't join a profile now; none when it can.
@@ -37,9 +38,11 @@ enum class JoinBlock { none, held, signed_in_elsewhere, unknown };
 // A profile someone else signed in may have a controller in the room, and binding another controller to it takes that one
 // away. While the console doesn't say whether it is signed in, nothing is risked. card: the controller's stream was started
 // for this profile in Moonlight (JoinPlan::Kind::card), which any device that may play as it can do. A profile the host
-// signed in and still holds for another device (kept in front, or in its sign_out_grace) is that device's to come back
-// to, and the host doesn't see a controller in the room taking it meanwhile: for a card it counts as signed in elsewhere.
-// A device with a list joins it as before (it was one of the profiles the owner gave that device).
+// signed in and still holds for another device (in its sign_out_grace) is that device's to come back to, and the host
+// doesn't see a controller in the room taking it meanwhile: for a card it counts as signed in elsewhere. One the host kept
+// because it was in front is held for no device: any device that may play as it joins it, from a card too, as a device
+// with a list did before cards. A device with a list joins a held one as before (it was one of the profiles the owner gave
+// that device).
 inline JoinBlock join_block(const ProfileUse &use, bool card = false) {
     if (use.held_by_host) return JoinBlock::held;
     if (use.signed_in == Answer::unknown) return JoinBlock::unknown;
@@ -94,19 +97,6 @@ inline JoinPlan join_plan(const std::optional<ProfileSet> &set, uint32_t picked,
     if (!any) return {JoinPlan::Kind::list, join_order(*set, last)};
     if (!picked && host) return {JoinPlan::Kind::console_user, {}};
     return {JoinPlan::Kind::watch, {}};
-}
-
-// Whether a device's new stream keeps a controller its last one left on the console, in the profile it sits in (patch
-// 0045's handover). It goes, and a press adds it anew, when the new stream was started for another profile than the last
-// one and than the one it sits in, and when a device that can choose freely or isn't set yet starts one without a
-// profile picked while it sits in another than the console's user (seat 0 is such a controller added without libSceMbus,
-// which sits in no profile of the host's). A device with a list that starts a game keeps it in whichever of its profiles
-// it sits in, as before cards.
-inline bool handover_keeps(const std::optional<ProfileSet> &set, uint32_t picked, uint32_t last_picked, uint32_t seat,
-                           uint32_t console_user) {
-    if (picked) return picked == last_picked || seat == picked;
-    if (!set || set->free) return !seat || seat == console_user;
-    return true;
 }
 
 // --- Seating a device in its profile right after its add ---
@@ -241,25 +231,28 @@ inline SignOut sign_out(const SignOutFacts &facts) {
 }
 
 // The profiles the host signed in. signed_in: each is signed out again sign_out_grace after its last controller left
-// (sign_out). kept: those that stayed signed in because they were in front then. The host doesn't sign those out, not
-// even when it stops, but a device that has one may join it again as a profile the host signed in, at any time; once a
-// controller sits in it, it is the host's again. One that someone signs out on the console is forgotten (forget).
-// device_of: the paired device (its certificate) each was signed in for, or whose controller sat in it last; a card of
-// another device counts it as in use (join_block).
+// (sign_out), or later while sign_out says so. kept: those that stayed signed in because they were in front then. The host
+// doesn't sign those out, not even when it stops, but any device that may play as one joins it as a profile the host
+// signed in, at any time; once a controller sits in it, it is the host's again. One that someone signs out on the console
+// is forgotten (forget). device_of: the paired device (its certificate) one in signed_in was signed in for, or whose
+// controller sat in it last; a card of another device counts it as in use (join_block), and the console's user of another
+// device leaves it out (console_user). A kept one is held for no device: whoever sits at the TV in front of it may play
+// as it, and a device that left it doesn't own it until someone signs it out (0.7.0 let any device's list join it).
 struct HostProfiles {
     std::vector<uint32_t> signed_in, kept;
 
     bool knows(uint32_t user) const { return has(signed_in, user) || has(kept, user); }
     bool signed_in_by_host(uint32_t user) const { return has(signed_in, user); }
-    // Empty for one the host doesn't hold, or one held for no known device.
+    // Empty for one the host doesn't hold, one it kept, or one held for no known device.
     std::string device_of(uint32_t user) const {
         for (const auto &[held, device] : devices)
             if (held == user) return device;
         return {};
     }
-    // Whether the host holds it for another device than this one: one held for no known device counts as another's.
+    // Whether the host holds it for another device than this one, which is only while it is signed_in (its grace): one
+    // held for no known device counts as another's. A kept one is nobody's.
     bool for_other_device(uint32_t user, const std::string &device) const {
-        return knows(user) && (device.empty() || device_of(user) != device);
+        return signed_in_by_host(user) && (device.empty() || device_of(user) != device);
     }
 
     // The host signed it in for a controller (or a game) of this device.
@@ -268,11 +261,12 @@ struct HostProfiles {
         if (!has(signed_in, user)) signed_in.push_back(user);
         set_device(user, device);
     }
-    // Its time came while it was in front (SignOut::kept).
+    // Its time came while it was in front (SignOut::kept): it is held for no device from now on.
     void keep(uint32_t user) {
         if (!has(signed_in, user)) return;
         std::erase(signed_in, user);
         if (!has(kept, user)) kept.push_back(user);
+        drop_device(user);
     }
     // A controller of the host sits in it, of this device: a kept one is the host's again, to be signed out once that one
     // leaves, and one the host holds is this device's now.
@@ -286,7 +280,7 @@ struct HostProfiles {
     void forget(uint32_t user) {
         std::erase(signed_in, user);
         std::erase(kept, user);
-        std::erase_if(devices, [&](const auto &entry) { return entry.first == user; });
+        drop_device(user);
     }
 
 private:
@@ -299,6 +293,9 @@ private:
                 return;
             }
         devices.emplace_back(user, device);
+    }
+    void drop_device(uint32_t user) {
+        std::erase_if(devices, [&](const auto &entry) { return entry.first == user; });
     }
     static bool has(const std::vector<uint32_t> &list, uint32_t user) {
         return std::find(list.begin(), list.end(), user) != list.end();
@@ -341,24 +338,64 @@ inline PadlessKbm padless_kbm(const std::optional<ProfileSet> &set, uint32_t pic
 
 // The profile a device that can choose freely or isn't set yet plays as when it streams without a profile picked (a game
 // or the plain "PS5 Screen"). Before cards the console gave the host's controller the one profile signed in without
-// asking, and asked whoever held it which one when more were. Nobody is asked now: with exactly one signed in, that one;
-// with none, the console's first profile (first, input.user), which the host signs in; with more, none, and the
-// controller only watches until its player picks a profile's card. signed_in: the profiles signed in, without the ones
-// the host holds for another device (they are that device's, HostProfiles); count < 0 when the system didn't say.
-enum class ConsoleUser { one, first, several, unknown };
+// asking, and asked whoever held it which one when more were. Nobody is asked now. The profiles the host holds for
+// another device (in their grace, HostProfiles::for_other_device) are left out first: they are that device's to come back
+// to, and the same device's card of one says "in use" (join_block). Of the others:
+//   one       exactly one is signed in: that one.
+//   first     none is signed in at all: the console's first profile (first, input.user), which the host signs in.
+//   several   more are: none, the controller only watches until its player picks a profile's card.
+//   held      every one signed in is held for another device (or the console's first is, with none signed in): none,
+//             the controller only watches. Not the console's first in its place: that may be the held one.
+//   unknown   the system didn't say which are signed in (count < 0): none.
+// eligible: the profiles signed in that weren't left out, for the handover (handover_keeps).
+enum class ConsoleUser { one, first, several, held, unknown };
 
-inline ConsoleUser console_user_choice(int count) {
-    if (count < 0) return ConsoleUser::unknown;
-    if (count == 0) return ConsoleUser::first;
-    return count == 1 ? ConsoleUser::one : ConsoleUser::several;
+struct ConsoleUserPick {
+    ConsoleUser choice = ConsoleUser::unknown;
+    uint32_t user = 0;  // 0 for none
+    std::vector<uint32_t> eligible;
+};
+
+// listed: the profiles signed in as the system listed them, count of them (or < 0). device: the certificate of the
+// device whose controller or keyboard asks.
+inline ConsoleUserPick console_user(const std::vector<uint32_t> &listed, int count, const HostProfiles &host,
+                                    const std::string &device, uint32_t first) {
+    ConsoleUserPick pick;
+    if (count < 0) return pick;
+    for (std::size_t i = 0; i < listed.size() && i < static_cast<std::size_t>(count); ++i)
+        if (!host.for_other_device(listed[i], device)) pick.eligible.push_back(listed[i]);
+    if (count == 0) {
+        // first is 0 on a console without a profile for virtual pads: none, as before.
+        const bool held = first && host.for_other_device(first, device);
+        pick.choice = held ? ConsoleUser::held : ConsoleUser::first;
+        pick.user = held ? 0 : first;
+        return pick;
+    }
+    if (pick.eligible.empty()) {
+        pick.choice = ConsoleUser::held;
+        return pick;
+    }
+    pick.choice = pick.eligible.size() == 1 ? ConsoleUser::one : ConsoleUser::several;
+    pick.user = pick.choice == ConsoleUser::one ? pick.eligible.front() : 0;
+    return pick;
 }
 
-inline uint32_t console_user_profile(const std::vector<uint32_t> &signed_in, int count, uint32_t first) {
-    switch (console_user_choice(count)) {
-    case ConsoleUser::one: return signed_in.empty() ? 0 : signed_in.front();
-    case ConsoleUser::first: return first;
-    default: return 0;
+// Whether a device's new stream keeps a controller its last one left on the console, in the profile it sits in (patch
+// 0045's handover). It goes, and a press adds it anew, when the new stream was started for another profile than the last
+// one and than the one it sits in. A device that can choose freely or isn't set yet that starts one without a profile
+// picked keeps it in a profile it may still play as: the console's user, or one of several signed in that isn't held for
+// another device (console.eligible), and also while the console didn't say: the stream names no other profile, and before
+// cards nothing took a controller away at a reconnect. It goes only from a profile that is no longer signed in or is held
+// for another device (seat 0 is a controller added without libSceMbus, which sits in no profile of the host's: it stays).
+// A device with a list that starts a game keeps it in whichever of its profiles it sits in, as before cards.
+inline bool handover_keeps(const std::optional<ProfileSet> &set, uint32_t picked, uint32_t last_picked, uint32_t seat,
+                           const ConsoleUserPick &console) {
+    if (picked) return picked == last_picked || seat == picked;
+    if (!set || set->free) {
+        if (!seat || seat == console.user || console.choice == ConsoleUser::unknown) return true;
+        return std::find(console.eligible.begin(), console.eligible.end(), seat) != console.eligible.end();
     }
+    return true;
 }
 
 // --- Without libSceMbus ---

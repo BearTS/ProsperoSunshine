@@ -96,6 +96,22 @@ int main() {
     profile.sign_out_in = 31;
     assert(profile_line(profile) == "profile id=1b1d9381 signed_in=0 front=0 host=signed sign_out_in=31");
 
+    // Held for another device only while signed (its grace), for another or no known device; a kept one is nobody's.
+    {
+        ProfileFacts held;
+        held.signed_in = 1;
+        held.host = ProfileFacts::Host::signed_in;
+        held.host_for = "UUID-A";
+        assert(!held_for_other_device(held, "UUID-A") && held_for_other_device(held, "UUID-B"));
+        assert(held_for_other_device(held, ""));
+        held.host_for.clear();  // held for a device the host doesn't know
+        assert(held_for_other_device(held, "UUID-A"));
+        held.host = ProfileFacts::Host::kept;
+        assert(!held_for_other_device(held, "UUID-A") && !held_for_other_device(held, "UUID-B"));
+        held.host = ProfileFacts::Host::none;
+        assert(!held_for_other_device(held, "UUID-B"));
+    }
+
     assert(seats_answer({}) == "END");
     const std::string answer = seats_answer({{host, seated}, {profile}});
     assert(answer == "OK " + pad_line(host) + "\nOK " + pad_line(seated) + "\nOK " + profile_line(profile) + "\nEND");

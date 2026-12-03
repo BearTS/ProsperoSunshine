@@ -37,8 +37,9 @@ struct ProfileFacts {
     // signed: the host signed it in and signs it out again once no controller of its own sits in it. kept: the host
     // signed it in and left it signed in because it was in front (profile_rules.hpp, HostProfiles).
     enum class Host { none, signed_in, kept } host = Host::none;
-    // The paired device (its uuid) the host holds it for, signed in for it or played as by it last; empty when the host
-    // holds it for none or for a device it doesn't know (profile_rules.hpp, HostProfiles::device_of). Not on the SEATS line.
+    // The paired device (its uuid) the host holds it for while it is signed (in its grace), signed in for it or played as
+    // by it last; empty for a kept one, which the host holds for no device, and when the host holds it for none or for a
+    // device it doesn't know (profile_rules.hpp, HostProfiles::for_other_device). Not on the SEATS line.
     std::string host_for;
     long long sign_out_in = -1;  // seconds until the host looks at signing it out; -1 when it isn't about to
 };
@@ -47,6 +48,13 @@ struct SeatFacts {
     std::vector<PadFacts> pads;
     std::vector<ProfileFacts> profiles;
 };
+
+// Whether the host holds the profile for another device than this one (its uuid), as HostProfiles::for_other_device: only
+// one in its grace (signed), held for another or no known device. A kept one is nobody's. A card of this device counts
+// one held for another as in use (join_block), so its badge does too.
+inline bool held_for_other_device(const ProfileFacts &profile, const std::string &uuid) {
+    return profile.host == ProfileFacts::Host::signed_in && (uuid.empty() || profile.host_for != uuid);
+}
 
 // The profile a controller plays as, 0 when nobody can tell: what the console's bus says, or else where the host seated
 // it. Only a controller that is on the console plays.

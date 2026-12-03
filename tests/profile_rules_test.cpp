@@ -20,8 +20,8 @@ int main() {
     // The console didn't say.
     assert(join_block({false, Answer::unknown, false}) == JoinBlock::unknown);
     assert(join_block({false, Answer::unknown, true}) == JoinBlock::unknown);
-    // Signed in by the host for another device (kept in front, or in its grace): that device's to come back to. Its card
-    // counts it as in use; a device with the profile in its list joins it as before.
+    // Signed in by the host for another device (in its grace): that device's to come back to. Its card counts it as in
+    // use; a device with the profile in its list joins it as before.
     assert(join_block({false, Answer::yes, true, true}, true) == JoinBlock::signed_in_elsewhere);
     assert(join_block({false, Answer::yes, true, true}) == JoinBlock::none);
     assert(join_block({false, Answer::yes, true, false}, true) == JoinBlock::none);
@@ -93,25 +93,47 @@ int main() {
 
     // A device's new stream and a controller its last one left on the console (the handover).
     {
-        const uint32_t user = 0x1b1d9381, other = 0x1b1d9382;
+        const uint32_t user = 0x1b1d9381, other = 0x1b1d9382, third = 0x1b1d9383;
+        ConsoleUserPick one;  // user is the one profile signed in
+        one.choice = ConsoleUser::one;
+        one.user = user;
+        one.eligible = {user};
+        ConsoleUserPick several;  // user and third are signed in, other isn't (or is held for another device)
+        several.choice = ConsoleUser::several;
+        several.eligible = {user, third};
+        const ConsoleUserPick unknown;  // the console didn't say
+        ConsoleUserPick held;  // the one profile signed in is held for another device
+        held.choice = ConsoleUser::held;
         for (const auto &any : {free, std::optional<ProfileSet>()}) {
             // The same card again, or a card of the profile it sits in: it stays.
-            assert(handover_keeps(any, other, other, user, user));
-            assert(handover_keeps(any, user, other, user, user));
+            assert(handover_keeps(any, other, other, user, one));
+            assert(handover_keeps(any, user, other, user, one));
             // Another card than the last one and than where it sits: it goes, and a press adds it anew.
-            assert(!handover_keeps(any, 0x1b1d9383, other, other, user));
-            // From a card to a game or the plain "PS5 Screen": it stays only as the console's user.
-            assert(!handover_keeps(any, 0, other, other, user));
-            assert(handover_keeps(any, 0, other, user, user));
-            assert(handover_keeps(any, 0, 0, user, user));
+            assert(!handover_keeps(any, third, other, other, one));
+            assert(!handover_keeps(any, third, other, other, unknown));
+            // From a card to a game or the plain "PS5 Screen": it stays where it may still play as the console's user.
+            assert(!handover_keeps(any, 0, other, other, one));
+            assert(handover_keeps(any, 0, other, user, one));
+            assert(handover_keeps(any, 0, 0, user, one));
+            // Someone signed in a second profile during the stream, or the console didn't answer at the reconnect: which is
+            // the console's user isn't clear, but the stream names no other profile. It stays in the one it sits in while
+            // that is still signed in and not held for another device.
+            assert(handover_keeps(any, 0, 0, user, several));
+            assert(handover_keeps(any, 0, 0, third, several));
+            assert(!handover_keeps(any, 0, 0, other, several));  // signed out meanwhile, or another device's now
+            assert(handover_keeps(any, 0, 0, user, unknown));
+            assert(handover_keeps(any, 0, other, other, unknown));
+            assert(!handover_keeps(any, 0, 0, user, held));
             // One added without libSceMbus sits in no profile of the host's: it stays.
-            assert(handover_keeps(any, 0, 0, 0, user));
-            assert(!handover_keeps(any, other, 0, 0, user));
+            assert(handover_keeps(any, 0, 0, 0, one));
+            assert(handover_keeps(any, 0, 0, 0, held));
+            assert(!handover_keeps(any, other, 0, 0, one));
         }
         // A device with a list keeps it in its profile for a game, as before cards.
-        assert(handover_keeps(listed, 0, user, 0x1b1d9383, user));
-        assert(!handover_keeps(listed, 0x1b1d9383, user, other, user));
-        assert(handover_keeps(listed, 0x1b1d9383, user, 0x1b1d9383, user));
+        assert(handover_keeps(listed, 0, user, third, one));
+        assert(handover_keeps(listed, 0, user, third, held));
+        assert(!handover_keeps(listed, third, user, other, one));
+        assert(handover_keeps(listed, third, user, third, one));
     }
 
     // Seating right after the add: in time, late, or failed; only a late one is tried once more at once.
@@ -209,13 +231,21 @@ int main() {
         assert((host.signed_in == std::vector<uint32_t>{0x1b1d9382}));
         assert((host.kept == std::vector<uint32_t>{0x1b1d9381}));
         assert(host.knows(0x1b1d9381) && !host.signed_in_by_host(0x1b1d9381));
-        // Its device comes back: free to join, as a profile the host signed in, also from its card.
+        // Kept, it is held for no device: its device comes back to it, and any other that may play as it joins it too, from
+        // its card or its list, as 0.7.0's list did. Only someone signing it out on the console ends that.
+        assert(host.device_of(0x1b1d9381).empty());
+        assert(!host.for_other_device(0x1b1d9381, a) && !host.for_other_device(0x1b1d9381, b));
+        assert(!host.for_other_device(0x1b1d9381, ""));
         assert(join_block({false, Answer::yes, host.knows(0x1b1d9381), host.for_other_device(0x1b1d9381, a)}, true) ==
                JoinBlock::none);
-        // Another device's card finds it in use; that device's list may join it, as before cards.
         assert(join_block({false, Answer::yes, host.knows(0x1b1d9381), host.for_other_device(0x1b1d9381, b)}, true) ==
-               JoinBlock::signed_in_elsewhere);
+               JoinBlock::none);
         assert(join_block({false, Answer::yes, host.knows(0x1b1d9381), host.for_other_device(0x1b1d9381, b)}) == JoinBlock::none);
+        // In its grace it is the device's it was signed in for: another device's card finds it in use, that device's list
+        // may join it, as before cards.
+        assert(join_block({false, Answer::yes, host.knows(0x1b1d9382), host.for_other_device(0x1b1d9382, a)}, true) ==
+               JoinBlock::signed_in_elsewhere);
+        assert(join_block({false, Answer::yes, host.knows(0x1b1d9382), host.for_other_device(0x1b1d9382, a)}) == JoinBlock::none);
         // Keeping one the host didn't sign in, or one already kept, changes nothing.
         host.keep(0x1b1d9383);
         host.keep(0x1b1d9381);
@@ -271,13 +301,59 @@ int main() {
 
     // The console's user for a device that can choose freely or isn't set yet, streaming a game or the plain "PS5 Screen":
     // the one profile signed in, the console's first while none is, nobody while more are (the console asked then) or
-    // while the system doesn't say.
-    assert(console_user_choice(1) == ConsoleUser::one && console_user_choice(0) == ConsoleUser::first);
-    assert(console_user_choice(2) == ConsoleUser::several && console_user_choice(-1) == ConsoleUser::unknown);
-    assert(console_user_profile({0x22}, 1, 0x11) == 0x22);
-    assert(console_user_profile({}, 0, 0x11) == 0x11);
-    assert(console_user_profile({0x22, 0x33}, 2, 0x11) == 0);
-    assert(console_user_profile({}, -1, 0x11) == 0);
-    assert(console_user_profile({}, 1, 0x11) == 0);
+    // while the system doesn't say. The profiles the host holds for another device (in their grace) are left out first.
+    {
+        const std::string a = "device-a", b = "device-b";
+        const uint32_t x = 0x1b1d9381, y = 0x1b1d9382, first = 0x1b1d9381;
+        HostProfiles host;
+        const auto pick = [&](const std::vector<uint32_t> &listed, int count, const std::string &device) {
+            return console_user(listed, count, host, device, first);
+        };
+        auto got = pick({y}, 1, b);
+        assert(got.choice == ConsoleUser::one && got.user == y && (got.eligible == std::vector<uint32_t>{y}));
+        got = pick({}, 0, b);
+        assert(got.choice == ConsoleUser::first && got.user == first && got.eligible.empty());
+        got = pick({x, y}, 2, b);
+        assert(got.choice == ConsoleUser::several && got.user == 0 && (got.eligible == std::vector<uint32_t>{x, y}));
+        got = pick({}, -1, b);
+        assert(got.choice == ConsoleUser::unknown && got.user == 0 && got.eligible.empty());
+        // A list longer than the count says goes by the count.
+        got = pick({x, y}, 1, b);
+        assert(got.choice == ConsoleUser::one && got.user == x);
+        // A console without a profile for virtual pads: none, as before.
+        assert(console_user({}, 0, host, b, 0).user == 0);
+
+        // x is signed in by the host for device a and in its grace.
+        host.add(x, a);
+        // Device a comes back: x is its console's user.
+        got = pick({x}, 1, a);
+        assert(got.choice == ConsoleUser::one && got.user == x);
+        // Device b: the one profile signed in is a's for now, so nobody (its card says "in use" too), never the console's
+        // first in its place, which is x itself here.
+        got = pick({x}, 1, b);
+        assert(got.choice == ConsoleUser::held && got.user == 0 && got.eligible.empty());
+        // x and y (signed in at the TV): for b, y is the one left. That is 0.7.0's "two signed in" becoming one profile
+        // (review F4), left as it is until the console shows whether binding a pad to y takes it from a DualSense.
+        got = pick({x, y}, 2, b);
+        assert(got.choice == ConsoleUser::one && got.user == y && (got.eligible == std::vector<uint32_t>{y}));
+        got = pick({x, y}, 2, a);
+        assert(got.choice == ConsoleUser::several && got.user == 0);
+        // x was signed out at the TV during its grace, before the host looked: nobody signed in, and the console's first is
+        // x, still held for a: nobody for b either.
+        got = pick({}, 0, b);
+        assert(got.choice == ConsoleUser::held && got.user == 0);
+        got = pick({}, 0, a);
+        assert(got.choice == ConsoleUser::first && got.user == first);
+        // A device the host doesn't know isn't the one it holds x for.
+        assert(pick({x}, 1, "").choice == ConsoleUser::held);
+        // x is kept, as it was in front when its time came: nobody's now, so it is the console's user for any device, as
+        // the console gave it the one controller before cards.
+        host.keep(x);
+        got = pick({x}, 1, b);
+        assert(got.choice == ConsoleUser::one && got.user == x);
+        got = pick({}, 0, b);
+        assert(got.choice == ConsoleUser::first && got.user == first);
+    }
+
     return 0;
 }

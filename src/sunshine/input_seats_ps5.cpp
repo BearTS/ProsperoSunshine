@@ -224,18 +224,14 @@ seated_t seat_pad(int nr, uint32_t user, ps_pad *&pad) {
 }
 }  // namespace
 
-// The profile "the console's user" is for this device now (prospero::console_user_profile): one of the profiles signed in,
-// less those the host holds for another device, or the console's first profile while none is. 0, with why in choice,
+// The profile "the console's user" is for this device now (prospero::console_user): one of the profiles signed in, less
+// those the host holds for another device, or the console's first profile while none is. user 0, with why in choice,
 // when that can't be told without asking. Caller holds input.mutex.
-uint32_t console_user_for(const input_raw_t &input, const std::string &cert, prospero::ConsoleUser &choice) {
+prospero::ConsoleUserPick console_user_for(const input_raw_t &input, const std::string &cert) {
     uint32_t listed[32];
     const int count = ps_profiles_signed_in(listed, 32);
-    std::vector<uint32_t> signed_in;
-    for (int i = 0; i < std::min(count, 32); ++i)
-        if (!input.host_profiles.for_other_device(listed[i], cert)) signed_in.push_back(listed[i]);
-    const int left = count < 0 ? count : static_cast<int>(signed_in.size());
-    choice = prospero::console_user_choice(left);
-    return prospero::console_user_profile(signed_in, left, input.user);
+    const std::vector<uint32_t> signed_in(listed, listed + std::clamp(count, 0, 32));
+    return prospero::console_user(signed_in, count, input.host_profiles, cert, input.user);
 }
 
 // A device that may only watch hears so as its stream starts, not at its first press: it has no profile to play as (a
@@ -441,8 +437,7 @@ uint32_t padless_kbm_seat(input_raw_t &input, const std::string &cert, uint32_t 
         return 0;
     }
     const bool card = kind == prospero::PadlessKbm::card;
-    prospero::ConsoleUser choice{};
-    const uint32_t user = card ? picked : console_user_for(input, cert, choice);
+    const uint32_t user = card ? picked : console_user_for(input, cert).user;
     if (!user) return 0;
     for (int m = 0; card && m < MAX_GAMEPADS; ++m)
         if (input.card_in_use[m] && input.owner[m] == cert && input.picked[m] == picked) return 0;
@@ -708,12 +703,20 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
     // console asked before cards; now the player picks one of them in Moonlight.
     uint32_t console_user = 0;
     if (plan.kind == Kind::console_user) {
-        prospero::ConsoleUser choice{};
-        console_user = console_user_for(input, cert, choice);
+        const auto pick = console_user_for(input, cert);
+        const auto choice = pick.choice;
+        console_user = pick.user;
         if (choice == prospero::ConsoleUser::several) {
             tell("more than one profile is signed in on the console, so which one is the console's user isn't clear"sv,
                  who + " only watches: more than one profile is signed in on the console. To play, pick a profile's "
                        "PS5 Screen in Moonlight");
+            return pad_open::watching;
+        }
+        // The profile signed in is another device's to come back to for now (its sign_out_grace): its card says so too.
+        if (choice == prospero::ConsoleUser::held) {
+            tell("the profile signed in on the console is held for another device"sv,
+                 who + " only watches: the profile signed in on the console is another device's for now. To play, pick "
+                       "a profile's PS5 Screen in Moonlight");
             return pad_open::watching;
         }
         if (!console_user) {
@@ -1096,8 +1099,8 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
             }
             signed_by_host = input.host_profiles.signed_in;
             kept = input.host_profiles.kept;
-            for (const auto &list : {signed_by_host, kept})
-                for (const uint32_t user : list) held_for.emplace_back(user, input.host_profiles.device_of(user));
+            // Only one in its grace is held for a device (prospero::HostProfiles::for_other_device), not a kept one.
+            for (const uint32_t user : signed_by_host) held_for.emplace_back(user, input.host_profiles.device_of(user));
             for (const auto &entry : input.sign_out_at) pending.push_back({entry.user, seconds(entry.at - now)});
         }
     }

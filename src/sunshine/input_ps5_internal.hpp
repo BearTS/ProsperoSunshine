@@ -224,8 +224,8 @@ paired_device_t paired_device(const std::string &cert);
 std::string profile_name(uint32_t user);
 std::optional<prospero::ProfileSet> profiles_of(const std::string &uuid);
 // The profile "the console's user" is for a device that can choose freely or isn't set yet, streaming without a profile
-// picked (prospero::console_user_profile). Caller holds input.mutex.
-uint32_t console_user_for(const input_raw_t &input, const std::string &cert, prospero::ConsoleUser &choice);
+// picked (prospero::console_user). Caller holds input.mutex.
+prospero::ConsoleUserPick console_user_for(const input_raw_t &input, const std::string &cert);
 void release_profile(input_raw_t &input, uint32_t user);
 prospero::Answer launched_open(input_raw_t &input, uint32_t user, bool forget = true);
 void sign_out_due(input_raw_t &input);
