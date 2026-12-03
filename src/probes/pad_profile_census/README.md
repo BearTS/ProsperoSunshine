@@ -70,11 +70,22 @@ Observed in the 10.20 live test, without supplying destination profiles or devic
 - Another profile's device ID later changed, then disappeared while its profile remained signed in.
 - A controller remained enumerated over repeated idle waiting rounds.
 
-The operator confirms that the live session included USB charging, a controller connected to the console by USB,
-automatic shutdown from inactivity, and Moonlight clients. Those physical conditions are operator observations;
-the probe itself does not report charging state, transport, or the cause of a device disappearing. Do not infer them
-from the device ID or subtype alone. Additional controller types, complete inventory coverage and firmware 13.00
-remain unvalidated. No host policy or profile-card behavior is changed here.
+The operator confirmed these conditions after the blind observation:
+
+- One DualSense alternated several times between USB charging and unplugged operation; this made no difference to
+  the observed association.
+- Another controller was connected to the console by USB-C throughout its test; this also made no difference to the
+  observed association.
+- Automatic shutdown from inactivity and turning a controller off through the console's controller power menu were
+  both tested. The operator reported no difference between their results, but did not recall which profile's
+  controller shut down from inactivity. No particular disappearance above is assigned that cause.
+- A remote Moonlight client's controller appeared with its profile, then disappeared after the client disconnected,
+  leaving that profile signed in.
+
+Those physical conditions are operator observations; the probe itself does not report charging state, transport, or
+the cause of a device disappearing. Do not infer them from the device ID or subtype alone. Profile names and real
+user/device IDs are intentionally omitted from this test account. Additional controller types, complete inventory
+coverage and firmware 13.00 remain unvalidated. No host policy or profile-card behavior is changed here.
 
 ## Build
 
