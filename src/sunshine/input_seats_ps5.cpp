@@ -697,9 +697,11 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
                  "Only one controller of " + who + " plays as the console's user. For more, give " + who +
                      " profiles on the web page");
         else
-            tell("another device's controller plays as the console's user"sv,
-                 who + " only watches. To play, pick a profile's PS5 Screen in Moonlight, or give " + who +
-                     " profiles on the web page");
+            tell("another device holds the host's controller"sv,
+                 who +
+                     " only watches: another device holds the host's controller. To play, pick a profile's PS5 Screen "
+                     "in Moonlight, or give " +
+                     who + " profiles on the web page");
         return pad_open::watching;
     }
     // The console's user: the one profile signed in, or the console's first while none is. With more signed in the
