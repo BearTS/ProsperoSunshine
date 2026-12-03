@@ -123,9 +123,11 @@ Moonlight lists a "PS5 Screen" per console profile, with its picture and name: s
 ([Profiles per device](#profiles-per-device)). The console's own question, "Who's using this controller?", doesn't come
 up in a stream: whoever answered it could pick a profile someone is playing as, and the console then takes it from them.
 
-While a game runs, Moonlight asks to quit it before it starts a profile's "PS5 Screen", as for any other app. With **Quit
-closes game** off (the default) that closes nothing: the game goes on, and the profile's "PS5 Screen" shows it. With it on,
-quitting may close the game (below); answer no and resume the game instead.
+While something runs, a game or a "PS5 Screen" another device streams, Moonlight asks to quit it before it starts a
+profile's "PS5 Screen", as for any other app. While another device streams, quitting ends nothing of theirs, and the
+profile's "PS5 Screen" then joins them. Otherwise, with **Quit closes game** off (the default), it closes nothing either:
+the game goes on, and the profile's "PS5 Screen" shows it. With it on, quitting may close the game (below); answer no and
+resume the game instead.
 
 By default the host never closes a game, because that could lose unsaved progress. Quitting in Moonlight ends the stream, and
 the game keeps running on the console. If another game is open, in front or behind the settings app, picking a game fails

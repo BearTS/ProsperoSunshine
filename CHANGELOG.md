@@ -36,7 +36,8 @@ than the one for Windows.
     is taken, only watch, and the console tells the player to pick a card or to have the device given its profiles. A
     Quick Play guest, which needed the question, can't be added for now.
   - A card's Quit closes no game (`close_game_on_quit`), also when it comes after the card's stream ended. Picking a card
-    while a game runs makes Moonlight ask to quit that game first; with **Quit closes game** off, that closes nothing.
+    while something runs (a game, or a "PS5 Screen" another device streams) makes Moonlight ask to quit it first; while
+    another device streams, or with **Quit closes game** off, that closes nothing.
   - A device's keyboard and mouse are its own for every device now, in the profile its first controller plays as: the
     console's shared ones belong to no profile, and the console asks who uses them too.
 - **Choosing "Can choose freely" on the web page asks whether you trust the device**, and saving it marks the device
