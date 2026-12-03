@@ -79,9 +79,10 @@ except OSError:
 EOF
 }
 
-# Someone may be streaming: go on only while the host is free.
-# (Not grep -q: it would stop reading at the state line, pair.py then dies of SIGPIPE and pipefail calls the host busy.)
-if ! python3 tools/moonlight/pair.py --host "$HOST" info 2>&1 | grep "state = SUNSHINE_SERVER_FREE" >/dev/null; then
+# Someone may be streaming: go on only while the host is free. Plain HTTP says so for the whole host; over HTTPS a device
+# that streams nothing sees FREE while another device streams (patch 0053).
+state=$(curl -s -m 4 "http://$HOST:47989/serverinfo" | grep -oE '<state>[^<]*' || true)
+if [ "$state" != "<state>SUNSHINE_SERVER_FREE" ]; then
   echo "the host is not free (someone streams, or it doesn't answer); stopping"
   exit 1
 fi

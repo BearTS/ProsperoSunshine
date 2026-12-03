@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // What Moonlight shows when the host doesn't start the game a client picked because another title is open on the console
 // (process_ps5.cpp, start_title): starting one would close the other and could lose its progress. Moonlight only said
-// "Failed to start the specified application" before. Portable, tested in tests/launch_refusal_test.cpp.
+// "Failed to start the specified application" before. Also what it shows when another stream's app runs. Portable, tested
+// in tests/launch_refusal_test.cpp.
 #pragma once
 #include <string>
 #include <string_view>
@@ -21,6 +22,19 @@ inline std::string launch_refusal(std::string_view open, std::string_view wanted
     text += ", and starting ";
     text += wanted.empty() ? std::string_view("this one") : wanted;
     text += " would close it. Close it first, or pick PS5 Screen to go on with it.";
+    return text;
+}
+
+// What Moonlight shows when a device starts an app while another one runs for a stream (/launch, Sunshine patch 0053):
+// starting it would end that stream's app, and picking what runs joins it (running_view.hpp). running: the name of what
+// runs, empty when the device may not see it; screen: what runs is the plain "PS5 Screen" or a profile's.
+inline std::string running_refusal(std::string_view running, bool screen) {
+    if (screen) return "PS5 Screen is already streaming. Pick a PS5 Screen to join it, or wait until its stream ends.";
+    if (running.empty()) return "Another app is already running on this host. Start this one once its stream has ended.";
+    std::string text(running);
+    text += " is already running. Pick ";
+    text += running;
+    text += " to join it, or wait until its stream ends.";
     return text;
 }
 

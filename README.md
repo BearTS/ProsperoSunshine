@@ -123,11 +123,13 @@ Moonlight lists a "PS5 Screen" per console profile, with its picture and name: s
 ([Profiles per device](#profiles-per-device)). The console's own question, "Who's using this controller?", doesn't come
 up in a stream: whoever answered it could pick a profile someone is playing as, and the console then takes it from them.
 
-While something runs, a game or a "PS5 Screen" another device streams, Moonlight asks to quit it before it starts a
-profile's "PS5 Screen", as for any other app. While another device streams, quitting ends nothing of theirs, and the
-profile's "PS5 Screen" then joins them. Otherwise, with **Quit closes game** off (the default), it closes nothing either:
-the game goes on, and the profile's "PS5 Screen" shows it. With it on, quitting may close the game (below); answer no and
-resume the game instead.
+Moonlight shows an app as running only on the device that streams it, and a game left running after its stream (below)
+only on the device that started it. On every other device nothing runs: pick the game another device streams, or "PS5
+Screen", to join that stream as another player, as Resume did before (on iOS and Android a plain tap now, no "Resume App"),
+or a profile's "PS5 Screen" to join it as that profile. Moonlight asks to quit nothing first. Picking another game while one
+runs is refused, and Moonlight says which one runs and to pick that one to join. On the device that left a game running,
+picking a profile's "PS5 Screen" asks to quit the game first, and with **Quit closes game** on, that closes it: answer no
+and resume the game instead; its controller then plays as from a game ([Profiles per device](#profiles-per-device)).
 
 By default the host never closes a game, because that could lose unsaved progress. Quitting in Moonlight ends the stream, and
 the game keeps running on the console. If another game is open, in front or behind the settings app, picking a game fails
@@ -137,15 +139,19 @@ stream, then pick the game again. Media apps aren't listed; start those through 
 **Closing the game from Moonlight:** with **Quit closes game** on in the app's **Settings**
 (`close_game_on_quit = 1` in `sunshine.conf`, off by default), the host behaves like Sunshine on a PC for the game the stream
 started, or the one already in front when you picked it. After the stream it stays listed as
-running while it is in front, so Moonlight offers to resume or quit it, and picking another game asks to quit it first.
+running on that device while it is in front, so Moonlight there offers to resume or quit it, and picking another game asks
+to quit it first. Other devices don't see it running: picking it joins it, and picking another game is refused while it is
+open. While another device streams it, the device that started it doesn't see it running either, and picking it joins.
 Quitting closes it as "Close Game" on the console does, and unsaved progress is lost. On Moonlight for PC, the stop button on
 the running game quits it; so does Ctrl+Alt+Shift+E during the stream, which doesn't ask and also closes Moonlight, or any end
 of the stream when "Quit app on host PC after ending stream" is on. With that option off (Moonlight's default),
 Ctrl+Alt+Shift+Q only ends the stream and the game keeps running. On iOS the running game's menu has "Resume App" and "Quit
 App", and another game "Quit Running App and Start"; on Android "Resume Session", "Quit Session" and "Quit Current Game and
-Start". A quit from another device also closes the game and ends the stream there, as with Sunshine on a PC. "PS5 Screen"
-closes nothing, and neither does a profile's "PS5 Screen": a Quit from a device whose last stream started from one leaves
-the game running, also once that stream has ended.
+Start", on the device that started the game. A device that joined the game closes it when it quits as the last one
+streaming, if it is trusted with every app ([Hiding apps](#hiding-apps)); from its list it can't quit a game another device
+left running, as it doesn't see it there. "PS5 Screen" closes nothing, and neither does a profile's "PS5 Screen": a Quit from a
+device whose last stream started from one leaves the game running, also once that stream has ended (Moonlight then reports
+that the game wasn't started by this PC; a second Quit closes it).
 
 **PS button:** Moonlight's on-screen controller on a phone has none, so holding Select for half a second sends it. A
 short press of Select sends Create when you let go, which means Create cannot be held. To get a plain Create button
@@ -604,7 +610,8 @@ If you try it from outside, an issue with `sunshine.log` and what happened helps
   profiles; from a game or the plain "PS5 Screen", a device without a list of its own plays as the console's user only
   on the host's device, and watches otherwise ([Profiles per device](#profiles-per-device)). The console asks nobody who
   uses a controller, so a Quick Play guest can't be added for now. The console sends one copy of the
-  stream per player, so a friend over the internet doubles its upload. While another device streams, quitting the app in
+  stream per player, so a friend over the internet doubles its upload. Moonlight shows another device's stream as running
+  only on that device: pick the same game, or "PS5 Screen", to join it. While another device streams, quitting the app in
   Moonlight ends only your own stream; the last one to quit ends the app. A new stream from the same device replaces its
   old one. Measured here on 13.00 with the test client and a guest.
 - Without `close_game_on_quit`, Moonlight for PC can still offer to quit a game from its app list, also when you pick another
