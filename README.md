@@ -282,23 +282,28 @@ right after pairing, and **Devices** changes it later; the app only says that it
   those devices, and Devices still marks them Risky. Tap a device's badge in **Devices** for why it is risky and **I
   trust this device**: it then shows **Trusted**, the notice leaves it out, and its badge has **Stop trusting**.
 
-**A controller at the console:** a profile with a controller at the console on it (a DualSense in the room, or any other
-controller the console lists on it, the test tools' too) is in use for every device: its "PS5 Screen" says **Spectator
-only**, and a stream's controller that would play as it only watches, from its card, from a device's list, or as the
-console's user from a game or the plain "PS5 Screen". The console names the profile and says what to do: turn that
-controller off and press a button, and the stream's controller joins as the profile without restarting the stream; or
-pick another profile's "PS5 Screen". The device's keyboard and mouse wait the same way.
+**A controller at the console:** a profile with a controller at the console on it (a controller the console lists as
+one, such as a DualSense in the room or the test tools' controller; measured with a virtual controller standing in for a
+DualSense on 13.00) is in use for every device: its "PS5 Screen" says **Spectator only**, and a stream's controller that
+would play as it only watches, from its card, from a device's list, or as the console's user from a game or the plain
+"PS5 Screen". The console names the profile and says what to do: turn that controller off and press a button, and the
+stream's controller joins as the profile without restarting the stream; or pick another profile's "PS5 Screen". The
+device's keyboard and mouse wait the same way; once they are on the console they stay for the rest of the stream, as its
+controllers do. Anything else at the console on a profile (a device the console lists with another kind than a
+controller, which another kind of controller may be) keeps the rule from before the list for that profile (below).
 
 A profile someone signed in at the console without a controller on it is free: its card plays, and so does a device's
 list or the console's user. The host doesn't sign it in (it already is), and it never signs it out: after the stream the
 profile, and the game it was in, are as before. One person with one profile can stream it from away that way.
 
-The host reads this from the console's list of controllers and their profiles, leaving its own stream controllers out (it
-knows which device plays on those). Where that list can't be read (`sunshine.log` says `controller_table=unsupported` or
-`down` at the host's start), everything goes as before: a profile someone signed in on the console counts as in use for a
-card and a device's list, as a controller in the room may play as it (sign it out there first), and the console's user
-is joined beside whoever is on it. The list was read on 13.00 with a virtual controller standing in for a DualSense, and
-by a contributor on 10.20 on a PS5 Pro with DualSense controllers.
+The host reads this from the console's list of controllers and their profiles, leaving its own stream controllers,
+keyboards and mice out (it knows which device plays on those). Where that list can't be read, everything goes as before:
+a profile someone signed in on the console counts as in use for a card and a device's list, as a controller in the room
+may play as it (sign it out there first), and the console's user is joined beside whoever is on it. `sunshine.log` says
+so at the host's start (`controller_table=unsupported`, `retrying` or `down`, and again if that changes later), and a
+controller's line says `table unknown (...)` with the reason when one read couldn't be gone by for its profile. The list
+was read on 13.00 with a virtual controller standing in for a DualSense, and by a contributor on 10.20 on a PS5 Pro with
+DualSense controllers.
 
 A renamed profile gets a new "PS5 Screen" in Moonlight. After a new profile picture, Moonlight may keep showing the old one
 until it fetches the app pictures anew.
