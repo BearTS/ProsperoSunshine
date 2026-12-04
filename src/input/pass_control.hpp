@@ -17,13 +17,17 @@
 //   A tap: the chord's buttons go down from none of them down, with no other button pressed meanwhile, and all are up again
 //   within tap_time of the first going down. A hold: the chord's buttons down together, nothing else, for the whole time;
 //   it counts once until all of the chord's buttons are up. An accept hold counts only when it began after the request
-//   (a chord held during play can't accept). Triggers and sticks don't void a chord, other buttons do.
+//   (a chord held during play can't accept), a decline tap only when it began after the request, and a take back tap only
+//   when it began after the turn did (a press in play that a web page's Accept overtook can't end the turn at once).
+//   Triggers and sticks don't void a chord, other buttons do.
 // - Only what a client sent counts for a chord (the platform feeds those only): Sunshine's own states (its timer for a
 //   held Select, a session's reset) don't.
 // - The holder's accept and decline reach the game, as the holder's input passes while a request waits; the take back
 //   never does, as the holder's input goes nowhere while the guest drives.
-// - The guest leaving ends a request or a turn (the holder drives again); the holder's controller going, or no longer
-//   being the one in front, ends it as well. A guest that comes back starts anew.
+// - The guest leaving ends a request or a turn (the holder drives again); the holder's controller going, its device no
+//   longer streaming or reconnecting, or its controller no longer playing as the profile in front, ends it as well. A
+//   guest that comes back starts anew. While a request waits or a turn runs, no controller of the guest's device joins
+//   the console, and the holder's keyboard and mouse, where they play as the holder's profile, only let go.
 // Who may ask (a slot that only watches, of a device with no controller on the console, not released from the web page
 // since its last join, not the holder's own device) and who the holder is (the host's pad seated in the profile in front,
 // or a controller at the console, which can't pass yet) the platform finds out; the decisions on it are made here.
@@ -88,6 +92,10 @@ public:
         full_seen_ = full_seen_ || full;
         return false;
     }
+    // When the press under way began (one of its buttons went down from none), if one is.
+    std::optional<clock::time_point> pressed_since() const {
+        return pressing_ ? std::optional<clock::time_point>(first_) : std::nullopt;
+    }
     // Held, from not_before on, for `hold` by now: true once per press, until all of its buttons are up.
     bool held(clock::time_point now, clock::duration hold, clock::time_point not_before = {}) {
         if (!down_ || used_ || since_ < not_before || now - since_ < hold) return false;
@@ -117,11 +125,13 @@ enum class PassNotice : uint8_t {
     expired,      // nobody answered within answer_time
     taken_back,
     guest_left,   // the guest's stream left: its request or its turn ended
-    holder_gone,  // the holder's controller went, or no longer plays as the profile in front
+    holder_gone,  // the holder's controller went, its device no longer streams, or it no longer plays as the profile in front
+    holder_back,  // the holder's device reconnected (another stream of it took its slot over)
     wait,         // the guest asked again too soon: seconds left
     busy,         // another device's request waits
     passed,       // another device has the controller now
     at_console,   // a controller at the console holds the game: not supported yet
+    unknown,      // no stream's controller plays as the profile in front, and the console's controller table can't tell
     nobody,       // no controller to pass
 };
 
@@ -144,7 +154,10 @@ struct PassAsk {
     std::string device;   // the guest's certificate
     bool watches = false; // its slot only watches, its device has no controller on the console, and it wasn't released
                           // from the web page since it last joined
-    enum class Holder : uint8_t { none, stream, console } holder_kind = Holder::none;
+    // none: nobody holds the game; stream: a host's pad; console: a controller at the console; unknown: no host's pad, and the
+    // console's controller table couldn't be read for that profile, or wasn't read as its notice was given lately
+    // (PassControl::table_quiet).
+    enum class Holder : uint8_t { none, stream, console, unknown } holder_kind = Holder::none;
     int holder = -1;            // stream: the slot of the host's pad seated in the profile in front
     std::string holder_device;  // and its device's certificate
 };
@@ -185,8 +198,9 @@ public:
     PassStep state(std::size_t nr, uint32_t buttons, clock::time_point now) {
         if (nr >= N) return {};
         Chords &chords = chords_[nr];
-        const bool give_tap = chords.give.update(buttons, now);
-        const bool decline_tap = chords.decline.update(buttons, now);
+        const auto give_began = chords.give.pressed_since(), decline_began = chords.decline.pressed_since();
+        const bool give_tap = chords.give.update(buttons, now) && give_began && *give_began >= turned_;
+        const bool decline_tap = chords.decline.update(buttons, now) && decline_began && *decline_began >= since_;
         chords.ask.update(buttons, now);
         if (static_cast<int>(nr) != holder_) return {};
         if (state_ == PassState::guest && give_tap) return end(Hand::to_holder, PassNotice::taken_back);
@@ -206,8 +220,9 @@ public:
     PassStep ask(const PassAsk &asked, clock::time_point now) {
         // A player's Up+Triangle in a game, a controller of the holder's own device, one released from the web page: nothing.
         if (asked.slot < 0 || asked.slot >= static_cast<int>(N) || !asked.watches || asked.device.empty()) return {};
-        if (state_ != PassState::idle && asked.slot == guest_) return {};  // its own request waits, or it drives
+        if (guest_device_is(asked.device)) return {};  // its own request waits, or it drives (from any of its slots)
         if (asked.holder_kind == PassAsk::Holder::console) return once(console_told_, now, PassNotice::at_console);
+        if (asked.holder_kind == PassAsk::Holder::unknown) return once(console_told_, now, PassNotice::unknown);
         if (asked.holder_kind == PassAsk::Holder::none || asked.holder < 0 || asked.holder >= static_cast<int>(N))
             return once(nobody_told_, now, PassNotice::nobody);
         if (asked.holder_device == asked.device || asked.holder == asked.slot) return {};
@@ -240,6 +255,7 @@ public:
         if (state_ != PassState::pending) return {};
         if (chords_[holder_].give.held(now, pass::accept_hold, since_)) {
             state_ = PassState::guest;
+            turned_ = now;
             return about(Hand::to_guest, PassNotice::accepted);
         }
         if (now - since_ >= pass::answer_time) return end(Hand::none, PassNotice::expired);
@@ -247,7 +263,7 @@ public:
     }
 
     // The web page's Accept, Decline and Take back, for the request or turn of this device (its certificate).
-    PassStep answer(PassAction action, const std::string &device, PassAnswer &result) {
+    PassStep answer(PassAction action, const std::string &device, PassAnswer &result, clock::time_point now) {
         const PassState wanted = action == PassAction::take_back ? PassState::guest : PassState::pending;
         if (state_ != wanted) {
             result = action == PassAction::take_back ? PassAnswer::not_passed : PassAnswer::nothing_waits;
@@ -260,6 +276,7 @@ public:
         result = PassAnswer::done;
         if (action == PassAction::accept) {
             state_ = PassState::guest;
+            turned_ = now;
             return about(Hand::to_guest, PassNotice::accepted);
         }
         return action == PassAction::decline ? end(Hand::none, PassNotice::declined) : end(Hand::to_holder, PassNotice::taken_back);
@@ -272,12 +289,15 @@ public:
         return end(state_ == PassState::guest ? Hand::ended : Hand::none, PassNotice::holder_gone);
     }
 
-    // Slot nr went (its stream left, or another stream of its device took it over): its chords start anew, and a request or
-    // turn of it ends. The guest's leaving gives the holder its controller back; the holder's leaving takes it away.
-    PassStep slot_gone(std::size_t nr) {
+    // Slot nr went (its stream left, or another stream of its device took it over: reconnect): its chords start anew, and a
+    // request or turn of it ends. The guest's leaving gives the holder its controller back; the holder's leaving takes it
+    // away. The holder's device reconnecting gives its controller back to it, if it stays, and says so.
+    PassStep slot_gone(std::size_t nr, bool reconnect = false) {
         if (nr >= N) return {};
         chords_[nr] = Chords{};
         if (state_ == PassState::idle) return {};
+        if (static_cast<int>(nr) == holder_ && reconnect)
+            return end(state_ == PassState::guest ? Hand::to_holder : Hand::none, PassNotice::holder_back);
         if (static_cast<int>(nr) == holder_) return pad_gone(nr);
         if (static_cast<int>(nr) != guest_) return {};
         return end(state_ == PassState::guest ? Hand::to_holder : Hand::none, PassNotice::guest_left);
@@ -294,6 +314,27 @@ public:
     bool withheld(std::size_t nr) const { return state_ == PassState::guest && static_cast<int>(nr) == holder_; }
     // Slot nr's request waits: its own controller doesn't try to join meanwhile.
     bool waits(std::size_t nr) const { return state_ == PassState::pending && static_cast<int>(nr) == guest_; }
+    // The device with this certificate asked for the controller, and its request waits or it drives.
+    bool guest_device_is(const std::string &device) const {
+        return state_ != PassState::idle && !device.empty() && device == guest_device_;
+    }
+    // Slot nr's input (of the device with this certificate) goes neither to a controller of its own nor to the holder's:
+    // the holder's while the guest drives (to the chords only), and any slot of the guest's device but the one driving,
+    // so that none of them joins the console while its request waits or its turn runs.
+    bool stays_out(std::size_t nr, const std::string &device) const {
+        return withheld(nr) || (guest_device_is(device) && !drives(nr));
+    }
+    // Whether a key or mouse button of the device with this certificate stays out of the game: while the guest drives, the
+    // holder's device's keyboard and mouse where they go with the holder's controller. with: the device's controller its
+    // keyboard and mouse go with (its first seated one), -1 for none seated. A release always goes on, so nothing stays
+    // held.
+    bool kbm_withheld(const std::string &device, int with, bool release) const {
+        return !release && state_ == PassState::guest && !device.empty() && device == holder_device_ &&
+               (with < 0 || with == holder_);
+    }
+    // A notice from the console's controller table (at_console, unknown) was given within notice_gap: the table needn't be
+    // read for another, as it would bring none.
+    bool table_quiet(clock::time_point now) const { return console_told_ && now - *console_told_ < pass::notice_gap; }
     // Where what the console wants from slot nr's controller (motors, light bar, trigger effects) goes: to whoever drives it.
     std::size_t feedback_slot(std::size_t nr) const { return withheld(nr) ? static_cast<std::size_t>(guest_) : nr; }
     // Whole seconds left to answer the request, rounded up; -1 without one.
@@ -348,7 +389,8 @@ private:
     PassState state_ = PassState::idle;
     int guest_ = -1, holder_ = -1;
     std::string guest_device_, holder_device_;
-    clock::time_point since_{};
+    clock::time_point since_{};  // when the request came
+    clock::time_point turned_{};  // when the turn began
 };
 
 // Who may ask (the platform's facts on slot nr): its slot only watches (waiting, its device has no profile for it now), it
@@ -356,6 +398,26 @@ private:
 // the host knows the device. Whether the holder is its own device is PassControl::ask's to decide.
 constexpr bool may_ask(bool waiting, bool watching, bool released_since_join, bool device_has_pad, bool device_known) {
     return waiting && watching && !released_since_join && !device_has_pad && device_known;
+}
+
+// The net under a request or turn, once a second: whether the holder still holds the game. pad: its controller is on the
+// console; streams: its device still streams (still_streams); front: the profile in front, 0 when the console didn't say;
+// plays_as: the profile its controller plays as (the console's word, else where the host seated it), 0 when unknown.
+enum class HolderCheck : uint8_t { holds, pad_gone, left, other_front };
+constexpr HolderCheck holder_check(bool pad, bool streams, uint32_t front, uint32_t plays_as) {
+    if (!pad) return HolderCheck::pad_gone;
+    if (!streams) return HolderCheck::left;  // its stream ended and its controller was kept on the console
+    if (front && plays_as && front != plays_as) return HolderCheck::other_front;
+    return HolderCheck::holds;
+}
+
+// Whether the device with this certificate streams, by the running streams' certificates (known: the list was read). A pad
+// of a device the host doesn't know, or one looked at before the list was read, counts as streaming, as in SEATS.
+inline bool still_streams(const std::vector<std::string> &streaming, bool known, const std::string &device) {
+    if (device.empty() || !known) return true;
+    for (const auto &cert : streaming)
+        if (cert == device) return true;
+    return false;
 }
 
 // What of the guest's buttons goes into the holder's controller: never PS or Create (Sunshine's held Select, Windows+Esc
@@ -386,10 +448,13 @@ inline std::string pass_notice_text(const PassStep &step, const std::string &gue
                          : guest + " left. Its request for the controller ended";
     case PassNotice::holder_gone:
         return holder + "'s controller no longer plays. " + guest + (step.turn ? "'s turn ended" : "'s request ended");
+    case PassNotice::holder_back: return holder + " reconnected. " + guest + (step.turn ? "'s turn ended" : "'s request ended");
     case PassNotice::wait: return "Wait " + std::to_string(step.seconds) + " s to ask for the controller again";
     case PassNotice::busy: return "A request for the controller is already waiting";
     case PassNotice::passed: return "The controller is passed already. Ask again once it is back";
     case PassNotice::at_console: return "Passing the controller from a controller at the console isn't supported yet";
+    case PassNotice::unknown:
+        return "Can't tell whose controller the game reads: no stream's controller plays as the profile in front";
     case PassNotice::nobody: return "There is no controller to pass: no game in front plays on a stream's controller";
     }
     return {};

@@ -4,6 +4,7 @@
 #include "input/pass_control.hpp"
 #include <cassert>
 #include <string>
+#include <vector>
 using namespace prospero;
 using namespace std::chrono_literals;
 using clock_type = pass::clock;
@@ -288,10 +289,13 @@ int main() {
         step = pass.ask(asking(other_slot, "guest"), t0 + 100s);
         assert(notice(step, PassNotice::wait) && step.seconds == 80);
         assert(quiet(pass.ask(asking(other_slot, "guest"), t0 + 110s)));
-        // An expired one counts the same.
+        // An expired one counts from its request too: its 90 s to answer are its wait, so it may ask again as it expires,
+        // and not before.
         assert(notice(pass.ask(asking(other_slot, "guest"), t0 + 180s), PassNotice::asked));
+        assert(quiet(pass.tick(t0 + 269s)));
+        assert(quiet(pass.ask(asking(other_slot, "guest"), t0 + 269500ms)));  // its own request still waits
         assert(notice(pass.tick(t0 + 270s), PassNotice::expired));
-        assert(notice(pass.ask(asking(other_slot, "guest"), t0 + 269s), PassNotice::wait));
+        assert(notice(pass.ask(asking(other_slot, "guest"), t0 + 270s), PassNotice::asked));
     }
 
     // One request at a time: others get at most one "already waiting" per 20 s, and that doesn't count as their request.
@@ -364,21 +368,21 @@ int main() {
     {
         PassControl<16> pass;
         PassAnswer result{};
-        assert(quiet(pass.answer(PassAction::accept, "guest", result)) && result == PassAnswer::nothing_waits);
-        assert(quiet(pass.answer(PassAction::decline, "guest", result)) && result == PassAnswer::nothing_waits);
-        assert(quiet(pass.answer(PassAction::take_back, "guest", result)) && result == PassAnswer::not_passed);
+        assert(quiet(pass.answer(PassAction::accept, "guest", result, t0 + 1s)) && result == PassAnswer::nothing_waits);
+        assert(quiet(pass.answer(PassAction::decline, "guest", result, t0 + 2s)) && result == PassAnswer::nothing_waits);
+        assert(quiet(pass.answer(PassAction::take_back, "guest", result, t0 + 3s)) && result == PassAnswer::not_passed);
         pending(pass);
-        assert(quiet(pass.answer(PassAction::accept, "other", result)) && result == PassAnswer::other_guest);
-        assert(quiet(pass.answer(PassAction::accept, "", result)) && result == PassAnswer::other_guest);
-        assert(quiet(pass.answer(PassAction::take_back, "guest", result)) && result == PassAnswer::not_passed);
-        PassStep step = pass.answer(PassAction::accept, "guest", result);
+        assert(quiet(pass.answer(PassAction::accept, "other", result, t0 + 1s)) && result == PassAnswer::other_guest);
+        assert(quiet(pass.answer(PassAction::accept, "", result, t0 + 1s)) && result == PassAnswer::other_guest);
+        assert(quiet(pass.answer(PassAction::take_back, "guest", result, t0 + 3s)) && result == PassAnswer::not_passed);
+        PassStep step = pass.answer(PassAction::accept, "guest", result, t0 + 1s);
         assert(result == PassAnswer::done && step.hand == Hand::to_guest && notice(step, PassNotice::accepted));
-        assert(quiet(pass.answer(PassAction::decline, "guest", result)) && result == PassAnswer::nothing_waits);
-        assert(quiet(pass.answer(PassAction::take_back, "other", result)) && result == PassAnswer::other_guest);
-        step = pass.answer(PassAction::take_back, "guest", result);
+        assert(quiet(pass.answer(PassAction::decline, "guest", result, t0 + 2s)) && result == PassAnswer::nothing_waits);
+        assert(quiet(pass.answer(PassAction::take_back, "other", result, t0 + 3s)) && result == PassAnswer::other_guest);
+        step = pass.answer(PassAction::take_back, "guest", result, t0 + 3s);
         assert(result == PassAnswer::done && step.hand == Hand::to_holder && notice(step, PassNotice::taken_back));
         pending(pass = PassControl<16>{});
-        step = pass.answer(PassAction::decline, "guest", result);
+        step = pass.answer(PassAction::decline, "guest", result, t0 + 2s);
         assert(result == PassAnswer::done && step.hand == Hand::none && notice(step, PassNotice::declined));
         assert(pass.current() == PassState::idle);
     }
@@ -392,6 +396,118 @@ int main() {
     assert(pass_answer_line(PassAction::accept, PassAnswer::other_guest) == "ERR another device's request is the one waiting");
     assert(pass_answer_line(PassAction::take_back, PassAnswer::other_guest) == "ERR another device has the controller");
     assert(pass_answer_line(PassAction::take_back, PassAnswer::not_passed) == "ERR the controller isn't passed");
+
+    // A web page's Accept while the holder presses Up+Square in play: letting go right after is no take back (the press
+    // began before the turn); a new tap is. A Down+Square tap begun before the request doesn't decline it either.
+    {
+        PassControl<16> pass;
+        pending(pass);
+        Pad holder{pass, holder_slot, {}};
+        holder.at(t0 + 10s, up | square);
+        PassAnswer result{};
+        assert(pass.answer(PassAction::accept, "guest", result, t0 + 10200ms).hand == Hand::to_guest);
+        holder.at(t0 + 10300ms, 0);
+        assert(quiet(holder.last) && pass.current() == PassState::guest);
+        holder.at(t0 + 11s, up | square);
+        holder.at(t0 + 11100ms, 0);
+        assert(notice(holder.last, PassNotice::taken_back));
+        PassControl<16> early;
+        Pad tapping{early, holder_slot, {}};
+        tapping.at(t0 - 100ms, down | square);
+        pending(early);
+        tapping.at(t0 + 200ms, 0);
+        assert(quiet(tapping.last) && early.current() == PassState::pending);
+    }
+
+    // The guest's device while its request waits or its turn runs: its other slots stay out (no controller of it joins the
+    // console), and none of them asks again or hears "already waiting" about its own request. Others aren't touched.
+    {
+        PassControl<16> pass;
+        constexpr int second = 5;  // a second controller of the guest's device
+        assert(!pass.guest_device_is("guest") && !pass.stays_out(second, "guest"));
+        pending(pass);
+        assert(pass.guest_device_is("guest") && !pass.guest_device_is("other") && !pass.guest_device_is(""));
+        assert(pass.stays_out(guest_slot, "guest") && pass.stays_out(second, "guest"));
+        assert(!pass.stays_out(other_slot, "other") && !pass.stays_out(holder_slot, "holder"));
+        assert(quiet(pass.ask(asking(second, "guest"), t0 + 1s)));
+        assert(pass.current() == PassState::pending && pass.guest() == guest_slot);
+        turn(pass = PassControl<16>{});
+        assert(!pass.stays_out(guest_slot, "guest") && pass.drives(guest_slot));  // it drives
+        assert(pass.stays_out(second, "guest") && pass.stays_out(holder_slot, "holder"));
+        assert(quiet(pass.ask(asking(second, "guest"), t0 + 6s)));
+        assert(quiet(pass.slot_gone(second)) && pass.current() == PassState::guest);
+    }
+
+    // The holder's keyboard and mouse while the guest drives: where they go with the holder's controller (or with none of
+    // its device's seated), only what lets go goes on. Its device's keys going with another controller of it, and every
+    // other device's, aren't touched; nor anything outside a turn.
+    {
+        PassControl<16> pass;
+        assert(!pass.kbm_withheld("holder", holder_slot, false));
+        pending(pass);
+        assert(!pass.kbm_withheld("holder", holder_slot, false));  // its accept and decline reach the game
+        turn(pass = PassControl<16>{});
+        assert(pass.kbm_withheld("holder", holder_slot, false) && pass.kbm_withheld("holder", -1, false));
+        assert(!pass.kbm_withheld("holder", holder_slot, true));  // a release
+        assert(!pass.kbm_withheld("holder", 7, false));            // with another controller of its device, elsewhere
+        assert(!pass.kbm_withheld("guest", guest_slot, false) && !pass.kbm_withheld("", -1, false));
+        PassAnswer result{};
+        pass.answer(PassAction::take_back, "guest", result, t0 + 9s);
+        assert(result == PassAnswer::done && !pass.kbm_withheld("holder", holder_slot, false));
+    }
+
+    // The holder's device reconnecting (another stream of it takes its slot over): a turn ends with the controller back to
+    // its slot, a request ends; the notice says it reconnected, not that its controller went.
+    {
+        PassControl<16> pass;
+        turn(pass);
+        PassStep step = pass.slot_gone(holder_slot, true);
+        assert(notice(step, PassNotice::holder_back) && step.hand == Hand::to_holder && step.turn);
+        assert(pass.current() == PassState::idle);
+        pending(pass = PassControl<16>{});
+        step = pass.slot_gone(holder_slot, true);
+        assert(notice(step, PassNotice::holder_back) && step.hand == Hand::none && !step.turn);
+        // The guest reconnecting is its leaving.
+        turn(pass = PassControl<16>{});
+        assert(notice(pass.slot_gone(guest_slot, true), PassNotice::guest_left));
+    }
+
+    // A controller table that can't tell: its own notice, at most once per 20 s together with "at the console"; meanwhile
+    // the table needn't be read (table_quiet).
+    {
+        PassControl<16> pass;
+        PassAsk unknown = asking(guest_slot, "guest");
+        unknown.holder_kind = PassAsk::Holder::unknown;
+        unknown.holder = -1;
+        assert(!pass.table_quiet(t0));
+        assert(notice(pass.ask(unknown, t0), PassNotice::unknown));
+        assert(pass.table_quiet(t0 + 19s) && !pass.table_quiet(t0 + 20s));
+        PassAsk console = unknown;
+        console.holder_kind = PassAsk::Holder::console;
+        assert(quiet(pass.ask(console, t0 + 10s)) && quiet(pass.ask(unknown, t0 + 19s)));
+        assert(notice(pass.ask(console, t0 + 20s), PassNotice::at_console));
+        assert(pass.table_quiet(t0 + 39s));
+        // Nobody to pass from has its own 20 s.
+        PassAsk none = unknown;
+        none.holder_kind = PassAsk::Holder::none;
+        assert(notice(pass.ask(none, t0 + 21s), PassNotice::nobody));
+        assert(pass.current() == PassState::idle);
+    }
+
+    // The net under a request or turn: the holder's controller went, its device's stream ended with the controller kept,
+    // or it plays as another profile than the one in front (moved, or one the console gave it unbound). What the console
+    // didn't say leaves it be.
+    assert(holder_check(true, true, 5, 5) == HolderCheck::holds);
+    assert(holder_check(false, true, 5, 5) == HolderCheck::pad_gone && holder_check(false, false, 0, 0) == HolderCheck::pad_gone);
+    assert(holder_check(true, false, 5, 5) == HolderCheck::left);
+    assert(holder_check(true, true, 5, 6) == HolderCheck::other_front);
+    assert(holder_check(true, true, 0, 6) == HolderCheck::holds && holder_check(true, true, 5, 0) == HolderCheck::holds);
+    {
+        const std::vector<std::string> streaming{"a", "b"};
+        assert(still_streams(streaming, true, "a") && !still_streams(streaming, true, "c"));
+        assert(still_streams(streaming, false, "c") && still_streams({}, false, "c"));  // not read yet
+        assert(still_streams(streaming, true, "") && !still_streams({}, true, "a"));
+    }
 
     // Who may ask: only a slot that watches, not released since it joined, of a known device with no controller on the console.
     assert(may_ask(true, true, false, false, true));
@@ -439,10 +555,14 @@ int main() {
         assert(text(PassNotice::guest_left) == "Phone left. Its request for the controller ended");
         assert(text(PassNotice::holder_gone, true) == "User1's controller no longer plays. Phone's turn ended");
         assert(text(PassNotice::holder_gone) == "User1's controller no longer plays. Phone's request ended");
+        assert(text(PassNotice::holder_back, true) == "User1 reconnected. Phone's turn ended");
+        assert(text(PassNotice::holder_back) == "User1 reconnected. Phone's request ended");
         assert(text(PassNotice::wait, false, 42) == "Wait 42 s to ask for the controller again");
         assert(text(PassNotice::busy) == "A request for the controller is already waiting");
         assert(text(PassNotice::passed) == "The controller is passed already. Ask again once it is back");
         assert(text(PassNotice::at_console) == "Passing the controller from a controller at the console isn't supported yet");
+        assert(text(PassNotice::unknown) ==
+               "Can't tell whose controller the game reads: no stream's controller plays as the profile in front");
         assert(text(PassNotice::nobody) == "There is no controller to pass: no game in front plays on a stream's controller");
         assert(pass_hint("User1") == "To ask User1 for the controller, hold Up+Triangle 2 s");
         assert(pass_waits_text("Phone") == "Phone's input waits until a game is in front");

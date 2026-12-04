@@ -12,6 +12,7 @@
 #include "input/profile_rules.hpp"
 #include "input/title_profile.hpp"
 
+#include <array>
 #include <chrono>
 #include <optional>
 #include <set>
@@ -432,8 +433,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
 
     // Passing the controller (pass_control.hpp): any order of states, the clock, requests, the web page's answers and
-    // controllers going. Never two drivers, a guest drives only after an accept, a take back always works, and a request
-    // never outlives its 90 s.
+    // controllers going. Never two drivers, a guest drives only after an accept (by a hold that began after the request
+    // and lasted 3 s, or the web page's), a tap counts only when its press began after what it answers, a take back always
+    // works, and a request never outlives its 90 s.
     {
         PassControl<4> pass;
         auto now = clock_type::time_point() + std::chrono::hours(1);
@@ -442,10 +444,36 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             0, pass::ask_chord, pass::give_chord, pass::decline_chord, moonlight::dpad_up, moonlight::x, moonlight::a};
         bool turn = false;  // a to_guest step came, and nothing ended it since
         std::optional<clock_type::time_point> asked_at;  // when the waiting request was taken
+        clock_type::time_point turn_at{};  // when the turn began
+        // Each slot's Up+Square and Down+Square as their client sent them, kept here apart from Chord: when a press of one
+        // of their buttons began (from none down), and since when the chord alone has been down.
+        struct Seen {
+            uint32_t bits;
+            std::array<std::optional<clock_type::time_point>, 4> first{}, full{};
+            void update(std::size_t nr, uint32_t buttons, clock_type::time_point at) {
+                if (nr >= 4) return;
+                const uint32_t mine = buttons & bits;
+                if (!mine) {
+                    first[nr].reset();
+                    full[nr].reset();
+                    return;
+                }
+                if (!first[nr]) first[nr] = at;
+                if (mine == bits && !(buttons & pass::chord_buttons & ~bits)) {
+                    if (!full[nr]) full[nr] = at;
+                } else {
+                    full[nr].reset();
+                }
+            }
+            void clear(std::size_t nr) {
+                if (nr < 4) first[nr].reset(), full[nr].reset();
+            }
+        } give{pass::give_chord}, decline{pass::decline_chord};
         const auto check = [&](const PassStep &step, PassState before) {
             if (step.hand == PassStep::Hand::to_guest) {
                 FUZZ_CHECK(before == PassState::pending && !turn);
                 turn = true;
+                turn_at = now;
             }
             if (step.hand == PassStep::Hand::to_holder || step.hand == PassStep::Hand::ended) {
                 FUZZ_CHECK(before == PassState::guest && turn && step.turn);
@@ -462,6 +490,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 drivers += pass.drives(nr);
                 FUZZ_CHECK(!(pass.drives(nr) && pass.withheld(nr)));
                 FUZZ_CHECK(pass.withheld(nr) == (turn && static_cast<int>(nr) == pass.holder()));
+                FUZZ_CHECK(!(pass.drives(nr) && pass.stays_out(nr, pass.guest_device())));
+                if (pass.current() != PassState::idle && static_cast<int>(nr) != pass.guest())
+                    FUZZ_CHECK(pass.stays_out(nr, pass.guest_device()));
                 FUZZ_CHECK(pass.feedback_slot(nr) < 4);
             }
             FUZZ_CHECK(drivers == (turn ? 1 : 0));
@@ -475,15 +506,35 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                                     : std::chrono::milliseconds(in.ConsumeIntegralInRange<int>(0, 100000));
             const PassState before = pass.current();
             const auto nr = in.ConsumeIntegralInRange<std::size_t>(0, 4);  // 4 is out of range
+            // A client's state, with what it answers checked against when its press began.
+            const auto state = [&](std::size_t slot, uint32_t buttons, PassState was) {
+                const auto give_first = slot < 4 ? give.first[slot] : std::nullopt;
+                const auto decline_first = slot < 4 ? decline.first[slot] : std::nullopt;
+                const auto request = asked_at;
+                give.update(slot, buttons, now);
+                decline.update(slot, buttons, now);
+                const PassStep step = pass.state(slot, buttons, now);
+                if (step.notice && *step.notice == PassNotice::taken_back) FUZZ_CHECK(give_first && *give_first >= turn_at);
+                if (step.notice && *step.notice == PassNotice::declined)
+                    FUZZ_CHECK(request && decline_first && *decline_first >= *request);
+                check(step, was);
+            };
             switch (in.ConsumeIntegralInRange<int>(0, 7)) {
             case 0: {
                 const uint32_t buttons =
                     in.ConsumeBool() ? chords[in.ConsumeIntegralInRange<std::size_t>(0, 6)] : in.ConsumeIntegral<uint32_t>();
-                check(pass.state(nr, buttons, now), before);
+                state(nr, buttons, before);
                 break;
             }
             case 1: {
+                const auto request = asked_at;
+                const int holder = pass.holder();
                 const PassStep step = pass.tick(now);
+                // The holder's hold accepted: Up+Square alone down since after the request, for 3 s.
+                if (step.hand == PassStep::Hand::to_guest) {
+                    const auto &full = give.full[static_cast<std::size_t>(holder)];
+                    FUZZ_CHECK(request && full && *full >= *request && now - *full >= pass::accept_hold);
+                }
                 check(step, before);
                 // A request never waits beyond its 90 s.
                 if (before == PassState::pending && asked_at && now - *asked_at >= pass::answer_time)
@@ -496,7 +547,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 asked.slot = in.ConsumeIntegralInRange<int>(-1, 4);
                 asked.device = devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)];
                 asked.watches = in.ConsumeBool();
-                asked.holder_kind = static_cast<PassAsk::Holder>(in.ConsumeIntegralInRange<int>(0, 2));
+                asked.holder_kind = static_cast<PassAsk::Holder>(in.ConsumeIntegralInRange<int>(0, 3));
                 asked.holder = in.ConsumeIntegralInRange<int>(-1, 4);
                 asked.holder_device = devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)];
                 for (const int slot : pass.asking(now)) FUZZ_CHECK(slot >= 0 && slot < 4);
@@ -510,22 +561,26 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             case 4: {
                 PassAnswer result{};
                 const auto action = static_cast<PassAction>(in.ConsumeIntegralInRange<int>(0, 2));
-                check(pass.answer(action, devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)], result), before);
+                check(pass.answer(action, devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)], result, now), before);
                 (void)pass_answer_line(action, result);
                 break;
             }
             case 5: check(pass.pad_gone(nr), before); break;
-            case 6: check(pass.slot_gone(nr), before); break;
+            case 6:
+                give.clear(nr);
+                decline.clear(nr);
+                check(pass.slot_gone(nr, in.ConsumeBool()), before);
+                break;
             case 7:
                 // The holder's tap of Up+Square always takes the controller back.
                 if (before == PassState::guest) {
                     const auto holder = static_cast<std::size_t>(pass.holder());
-                    check(pass.state(holder, 0, now), before);
+                    state(holder, 0, before);
                     if (pass.current() == PassState::guest) {
                         now += std::chrono::milliseconds(1);
-                        check(pass.state(holder, pass::give_chord, now), pass.current());
+                        state(holder, pass::give_chord, pass.current());
                         now += std::chrono::milliseconds(in.ConsumeIntegralInRange<int>(0, 500));
-                        check(pass.state(holder, 0, now), PassState::guest);
+                        state(holder, 0, PassState::guest);
                     }
                     FUZZ_CHECK(pass.current() == PassState::idle);
                 }

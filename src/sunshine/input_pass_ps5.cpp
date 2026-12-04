@@ -276,7 +276,7 @@ prospero::PassAnswer pass_command(prospero::PassAction action, const std::string
     std::lock_guard live(live_input_mutex);
     if (!live_input) return result;
     std::lock_guard lock(live_input->mutex);
-    const auto step = live_input->pass.answer(action, guest_cert, result);
+    const auto step = live_input->pass.answer(action, guest_cert, result, std::chrono::steady_clock::now());
     if (result == prospero::PassAnswer::done) BOOST_LOG(info) << "PS5 pass: answered from the web page"sv;
     apply_pass(*live_input, step);
     return result;
