@@ -688,7 +688,13 @@ function streamPlay(data, s) {
   const pass = data.seats.pass;
   if (uuid && pass && pass.state === 'guest' && pass.guest === uuid) {
     const held = padsOf(data).find((p) => p.uuid === pass.holder && p.state === 'on' && p.as !== '-');
-    return { plays: true, as: held ? [held.as] : [], pads, passedBy: nameOf(data, pass.holder) };
+    const passedAs = held ? [held.as] : [];
+    // With no game in front its input waits (the host holds it back until a game is there again).
+    if (data.foreground && data.foreground.state === 'system') {
+      return { plays: false, waits: true, as: passedAs, pads,
+        why: `Input waits until a game is in front. It plays ${nameOf(data, pass.holder)}'s controller.` };
+    }
+    return { plays: true, as: passedAs, pads, passedBy: nameOf(data, pass.holder) };
   }
   const device = uuid ? deviceOf(data, uuid) : null;
   const limbo = pads.filter((p) => p.state === 'on').map(padLimbo);

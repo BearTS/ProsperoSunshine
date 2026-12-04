@@ -180,7 +180,7 @@ controller of the player's own device. All by button position, on any controller
 
 - The friend holds **Up+Triangle** for 2 seconds to ask, while a game is in front. The console says who asks.
 - The player holds **Up+Square** for 3 seconds to accept, or taps **Down+Square** to decline. Both still reach the game,
-  so pause it first if they do something there. A hold that began before the request doesn't count.
+  so pause it first if they do something there. A hold or tap that began before the request doesn't count.
 - The friend then plays the player's controller: the game sees the same controller, and rumble and trigger effects go to
   the friend. The player taps **Up+Square** any time to take it back; that tap never reaches the game.
 - One request at a time, 90 seconds to answer, then it expires. Each device asks at most once every 90 seconds, counted
@@ -188,6 +188,12 @@ controller of the player's own device. All by button position, on any controller
 - The friend gets no PS or Create (whatever **PS for all players** says), can't switch profiles, and plays nothing while
   no game is in front. If the friend leaves, the player has the controller back at once; if the player leaves, the turn
   ends.
+- While the friend's request waits or the turn runs, no controller of the friend's device joins the console with a
+  profile of its own, also if one becomes free; they can again once the request or turn has ended.
+- If another profile comes to the front (the console's user switches), the request or turn ends within a second: the
+  game in front no longer reads that player's controller.
+- During the turn the player's keyboard and mouse don't reach the game either, where they play as the player's profile;
+  what they held at the handover is let go.
 
 The web page's Players tab shows a waiting request with **Accept** and **Decline**, and a passed controller with **Take
 back**. When a controller at the console holds the game (a DualSense in the room), it can't be passed yet: the host

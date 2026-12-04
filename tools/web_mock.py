@@ -21,6 +21,7 @@ import http.server
 import json
 import os
 import random
+import re
 import sys
 import time
 
@@ -204,10 +205,13 @@ def pass_now():
 
 
 def pass_answer(body):
-    """The host's PASS, through /api/pass: for the waiting request or running turn of that guest only."""
+    """The host's PASS, through /api/pass: for the waiting request or running turn of that guest only. The checks and
+    their answers in the host's order (web_server.cpp, then control_server.cpp and pass_answer_line)."""
     action, uuid = body.get("action"), body.get("uuid", "")
-    if action not in ("accept", "decline", "take_back") or not isinstance(uuid, str) or not uuid:
+    if action not in ("accept", "decline", "take_back") or not isinstance(uuid, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", uuid):
         return 400, {"error": "check the action and device"}
+    if uuid not in {d["uuid"] for d in devices_now()}:
+        return 400, {"error": "no such device"}
     state = pass_now()["state"]
     wanted = "guest" if action == "take_back" else "pending"
     if state != wanted:
