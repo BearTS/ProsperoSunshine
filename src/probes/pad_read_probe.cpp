@@ -11,7 +11,9 @@
 //   +0x04 u32 the handle
 //   +0x08 u32 how many records fit: titles pass 0x40 while motion is on (the default), scePadReadState otherwise 1
 //   +0x0C u32 0
-//   +0x10 u32 0 for scePadRead and scePadReadState (other exports pass 2 to 5; what those do is not known)
+//   +0x10 u32 0 on scePadRead's plain path, which scePadReadState takes too. scePadRead sends 4 instead for a title
+//             built with SDK 6.50 or newer when a flag of its slot is set, and 5 when its caller asks for mode 2; other exports
+//             send 2 or 3. What these modes change is not known; this probe sends 0
 //   +0x20 u64 pointer to a u32 the kernel fills: titles treat 0 as "not connected" and reset their slot when it changes
 //   +0x28 u64 pointer to a u32 the kernel fills: non-zero means the motion floats are ready to use
 //   +0x40 u64 pointer to the records, 0xE0 bytes each; the titles' buffer holds 0x40 of them
@@ -27,7 +29,9 @@
 //   not known: an error, no records or a 0 in the first output say only that this handle doesn't work.
 // - The order of the records (oldest first is assumed) and whether a read takes them away from the game: if the kernel
 //   keeps one queue per device, every record read here is missing in the title. Each press must then show both in this
-//   log and on the screen.
+//   log and on the screen. The heartbeat counts the calls that got a record back that an earlier call already had
+//   (by its timestamp): if there are such calls, reading doesn't take records. A title in front may read with another
+//   mode than 0, so a run without lost presses here says less for a game than for the home screen.
 // - The record size of 0xE0 is from 13.00. The buffer holds far more than 0x40 records in case another firmware's are
 //   larger.
 #include <cerrno>
@@ -133,6 +137,9 @@ int main() {
     int last_error = 0, same_errors = 0, calls = 0, ok_calls = 0, empty_calls = 0;
     long records_read = 0;
     uint32_t last_connection = 0, last_motion = 0;
+    // Timestamps: the newest seen so far, the last batch's first and last, the calls that returned an old record again.
+    uint64_t newest_ts = 0, batch_first = 0, batch_last = 0;
+    int repeat_calls = 0;
     const auto start = std::chrono::steady_clock::now();
     auto next_beat = start;
     while (std::chrono::steady_clock::now() < start + 60s) {
@@ -154,6 +161,15 @@ int main() {
                 last_connection = connection;
                 last_motion = motion;
             }
+            if (count) {
+                batch_first = timestamp(records);
+                batch_last = timestamp(records + static_cast<size_t>(count - 1) * record_size);
+                if (newest_ts && batch_first <= newest_ts) ++repeat_calls;
+                for (int i = 0; i < count; ++i) {
+                    const uint64_t t = timestamp(records + static_cast<size_t>(i) * record_size);
+                    if (t > newest_ts) newest_ts = t;
+                }
+            }
             // Every record whose state differs from the one logged before it, so a tap between two calls shows too.
             for (int i = 0; i < count; ++i) {
                 const uint8_t *record = records + static_cast<size_t>(i) * record_size;
@@ -166,10 +182,11 @@ int main() {
         last_error = error;
         const auto now = std::chrono::steady_clock::now();
         if (now >= next_beat) {
-            klog_printf("ProsperoSunshine: pad_read beat t=%llds calls=%d ok=%d empty=%d records=%ld ret=%d errno=%d "
-                        "connection=%u motion=%u\n",
+            klog_printf("ProsperoSunshine: pad_read beat t=%llds calls=%d ok=%d empty=%d records=%ld repeats=%d ret=%d errno=%d "
+                        "connection=%u motion=%u ts=%llu..%llu\n",
                         static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(now - start).count()), calls,
-                        ok_calls, empty_calls, records_read, ret, error, connection, motion);
+                        ok_calls, empty_calls, records_read, repeat_calls, ret, error, connection, motion,
+                        static_cast<unsigned long long>(batch_first), static_cast<unsigned long long>(batch_last));
             next_beat = now + 5s;
         }
         if (same_errors >= 20) {
@@ -179,7 +196,7 @@ int main() {
         std::this_thread::sleep_for(100ms);
     }
     close(fd);
-    klog_printf("ProsperoSunshine: pad_read done calls=%d ok=%d empty=%d records=%ld\n", calls, ok_calls, empty_calls,
-                records_read);
+    klog_printf("ProsperoSunshine: pad_read done calls=%d ok=%d empty=%d records=%ld repeats=%d\n", calls, ok_calls, empty_calls,
+                records_read, repeat_calls);
     return 0;
 }
