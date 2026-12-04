@@ -149,9 +149,15 @@ struct input_raw_t {
     // The title the host last started for each profile it signed in (sign_in_for_launch, note_launch): while it is open,
     // the profile isn't signed out (prospero::sign_out).
     std::vector<std::pair<uint32_t, std::string>> launched;
-    // Of those, for a profile someone signed in at the console (sign_in_for_launch, joined as it is): the ones whose game
-    // close_welcome saw open, so that it forgets them once the game is closed; and when it last looked (once a second).
-    std::vector<uint32_t> launched_seen_open;
+    // Of those, the ones for a profile someone signed in at the console (sign_in_for_launch, joined as it is): when the
+    // game started, and whether close_welcome saw it open, so that it forgets them once the game is closed again, or
+    // after prospero::welcome_window when it never was; and when it last looked (once a second).
+    struct console_launch_t {
+        uint32_t user = 0;
+        std::chrono::steady_clock::time_point at{};
+        bool seen_open = false;
+    };
+    std::vector<console_launch_t> console_launches;
     std::chrono::steady_clock::time_point launched_checked{};
     std::vector<std::unique_ptr<kbm_t>> own;  // one per device with its own profiles that used them
     int sessions = 0;

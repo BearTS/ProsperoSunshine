@@ -317,7 +317,7 @@ void ps_controller_table_why(char *text, size_t size)
     if (table_state == 1 || table_state == -1)
         text[0] = 0;
     else if (table_mismatch)
-        snprintf(text, size, table_call ? "mismatch" : "no such call");
+        snprintf(text, size, "%s", table_call ? "mismatch" : "no such call");
     else
         snprintf(text, size, "copy rc=%d, %d of %d tries", table_copy_rc, table_tries, TABLE_TRIES);
     pthread_mutex_unlock(&setup_lock);

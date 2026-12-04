@@ -77,7 +77,8 @@ inline const char *table_gap_name(TableGap gap) {
 // A device on the bus that isn't a controller (type 1) and is given to a profile. Only controllers were measured in the
 // table (a DualSense on 10.20, the tools' pad on 13.00). Another kind of controller may be listed with another type, so
 // such a device on a profile makes it unknown for that profile (the rule before the table), unless it is the host's own
-// (its keyboards and mice are types 3 and 4). The system's own devices (types 2, 4 and 5 on 13.00) have no owner.
+// (its keyboards and mice: which type and id the table gives those is not measured; own_bus_ids has both forms of their
+// bus id). The system's own devices (types 2, 4 and 5 on 13.00, owner 0xff) have no owner.
 struct OtherDevice {
     uint64_t device = 0;
     uint32_t type = 0;

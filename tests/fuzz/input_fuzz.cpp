@@ -363,9 +363,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         }
         FUZZ_CHECK(total <= static_cast<int>(table.controllers.size()));
 
-        const ProfileUse use{table_in.ConsumeBool(), static_cast<Answer>(table_in.ConsumeIntegralInRange<int>(0, 2)),
-                             table_in.ConsumeBool(), table_in.ConsumeBool(),
-                             static_cast<Answer>(table_in.ConsumeIntegralInRange<int>(0, 2))};
+        // The decisions by their own reader from the input's start: the reads above can use up what a seed has.
+        FuzzedDataProvider use_in(data, size);
+        const ProfileUse use{use_in.ConsumeBool(), static_cast<Answer>(use_in.ConsumeIntegralInRange<int>(0, 2)),
+                             use_in.ConsumeBool(), use_in.ConsumeBool(),
+                             static_cast<Answer>(use_in.ConsumeIntegralInRange<int>(0, 2))};
         for (const bool card : {false, true}) {
             const JoinBlock block = join_block(use, card);
             if (use.at_console == Answer::unknown) {
@@ -422,7 +424,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             FUZZ_CHECK(padless_kbm_joins(kind, block, false) ==
                        (join_outcome(card ? Kind::card : Kind::console_user, block) == JoinOutcome::join));
             FUZZ_CHECK(padless_kbm_joins(kind, block, true) == (block != JoinBlock::held && block != JoinBlock::unknown));
-            FUZZ_CHECK(!padless_kbm_joins(PadlessKbm::none, block, table_in.ConsumeBool()));
+            FUZZ_CHECK(!padless_kbm_joins(PadlessKbm::none, block, use_in.ConsumeBool()));
         }
     }
     return 0;

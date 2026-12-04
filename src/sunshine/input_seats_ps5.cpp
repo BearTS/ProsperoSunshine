@@ -731,7 +731,8 @@ uint32_t sign_in_for_launch(const std::string &cert, const std::string &title) {
             // it is done, or once the game was open and closed again (close_welcome).
             std::erase_if(input.launched, [&](const auto &l) { return l.first == candidate; });
             input.launched.emplace_back(candidate, title);
-            std::erase(input.launched_seen_open, candidate);
+            std::erase_if(input.console_launches, [&](const auto &c) { return c.user == candidate; });
+            input.console_launches.push_back({candidate, std::chrono::steady_clock::now(), false});
             BOOST_LOG(info) << "PS5 input: nobody was in front; a profile of the device starting a game, signed in at the console "
                                "without a controller on it, gets it ("sv
                             << table_note(console, candidate) << ')';
@@ -748,7 +749,7 @@ uint32_t sign_in_for_launch(const std::string &cert, const std::string &title) {
         const auto at = std::chrono::steady_clock::now() + prospero::sign_out_grace;
         std::erase_if(input.launched, [&](const auto &l) { return l.first == candidate; });
         input.launched.emplace_back(candidate, title);
-        std::erase(input.launched_seen_open, candidate);
+        std::erase_if(input.console_launches, [&](const auto &c) { return c.user == candidate; });
         std::erase_if(input.sign_out_at, [&](const auto &p) { return p.user == candidate; });
         input.sign_out_at.push_back({candidate, at, false});
         BOOST_LOG(info) << "PS5 input: the game starts for that profile; it is signed out in "sv << prospero::sign_out_grace.count()
@@ -775,8 +776,9 @@ void close_welcome(input_raw_t &input) {
     // A game started for a profile someone signed in at the console (sign_in_for_launch) is looked at for the welcome
     // screen like any other, and then forgotten: sign_out_due, which forgets the others, never looks at such a profile.
     // Also when no pad of the device ever sits in it (the stream never comes, the pad only watches): once the game was
-    // seen open and is closed again, looked at once a second. Not before it was seen open: it isn't yet, right after the
-    // start.
+    // seen open and is closed again, or welcome_window after its start when it never was seen open (the start failed),
+    // looked at once a second. Not closed before it was seen open: it isn't open yet right after the start, and a client's
+    // controller may come long after.
     const bool look = now - input.launched_checked >= 1s;
     if (look) input.launched_checked = now;
     std::erase_if(input.launched, [&](const auto &l) {
@@ -784,14 +786,17 @@ void close_welcome(input_raw_t &input) {
         if (std::any_of(input.welcome.begin(), input.welcome.end(), [&](const auto &w) { return w.seat == l.first && w.done; }))
             return true;
         if (!look) return false;
+        const auto launch = std::find_if(input.console_launches.begin(), input.console_launches.end(),
+                                         [&](const auto &c) { return c.user == l.first; });
+        if (launch == input.console_launches.end()) return false;
         const auto open = title_open(l.second);
-        const bool seen =
-            std::find(input.launched_seen_open.begin(), input.launched_seen_open.end(), l.first) != input.launched_seen_open.end();
-        if (open == prospero::Answer::yes && !seen) input.launched_seen_open.push_back(l.first);
-        return seen && open == prospero::Answer::no;
+        if (open == prospero::Answer::yes) launch->seen_open = true;
+        if (launch->seen_open) return open == prospero::Answer::no;
+        return now - launch->at >= prospero::welcome_window;
     });
-    std::erase_if(input.launched_seen_open, [&](uint32_t user) {
-        return std::none_of(input.launched.begin(), input.launched.end(), [&](const auto &l) { return l.first == user; });
+    std::erase_if(input.console_launches, [&](const auto &c) {
+        return input.host_profiles.knows(c.user) ||
+               std::none_of(input.launched.begin(), input.launched.end(), [&](const auto &l) { return l.first == c.user; });
     });
     for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
         auto &welcome = input.welcome[nr];
@@ -1278,8 +1283,8 @@ static prospero::ControllerTable cached_controller_table() {
 // plays too; the user service once for all profiles), and Sunshine for the streams before. A pad that leaves between the
 // copy and the question gets no answer from the bus, or a stale one that the next look corrects. The controller table is
 // read before the lock: a pad of the host's added after it isn't in it, and one removed after it is still the host's for
-// a while (removed_devices, taken after the read also without a stream's input), so neither counts as a controller at the
-// console.
+// a while (removed_devices, taken after the pads, also without a stream's input), so neither counts as a controller at
+// the console.
 prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
     using State = prospero::PadFacts::State;
     using Host = prospero::ProfileFacts::Host;
@@ -1300,9 +1305,7 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
     std::vector<std::string> streaming;
     for (const auto &session : rtsp_stream::session_infos()) streaming.push_back(session.client_cert);
     const auto table = cached_controller_table();
-    // The host's own devices (prospero::own_bus_ids): those it removed lately also while no stream's input is up.
-    prospero::OwnDevices devices;
-    devices.removed = removed_devices();
+    prospero::OwnDevices devices;  // the host's own devices (prospero::own_bus_ids)
     const auto seconds = [](std::chrono::steady_clock::duration time) {
         return std::max<long long>(0, std::chrono::duration_cast<std::chrono::seconds>(time).count());
     };
@@ -1337,14 +1340,15 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
             }
             signed_by_host = input.host_profiles.signed_in;
             kept = input.host_profiles.kept;
-            auto now_on = own_devices(input);
-            now_on.removed = std::move(devices.removed);
-            devices = std::move(now_on);
+            devices = own_devices(input);
             // Only one in its grace is held for a device (prospero::HostProfiles::for_other_device), not a kept one.
             for (const uint32_t user : signed_by_host) held_for.emplace_back(user, input.host_profiles.device_of(user));
             for (const auto &entry : input.sign_out_at) pending.push_back({entry.user, seconds(entry.at - now)});
         }
     }
+    // Those removed lately, read after the pads: one removed while this waited for the lock is in one or the other. Also
+    // while no stream's input is up.
+    devices.removed = removed_devices();
     const auto own = prospero::own_bus_ids(devices);
     const auto has = [](const std::vector<uint32_t> &list, uint32_t user) { return std::find(list.begin(), list.end(), user) != list.end(); };
     prospero::SeatFacts facts;
