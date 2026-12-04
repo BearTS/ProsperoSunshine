@@ -3,6 +3,7 @@
 #include "user_service.h"
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -39,13 +40,21 @@ typedef int (*mbus_table_fn)(const void *condition, int32_t flags, void *entries
 static pthread_mutex_t setup_lock = PTHREAD_MUTEX_INITIALIZER;
 static mbus_bind_fn mbus_bind;    // set once libSceMbus is up; read under setup_lock
 static mbus_info_fn mbus_info;    // set with it
-static mbus_table_fn mbus_table;  // set with it once its code matched (table_code_matches); read under setup_lock
-static int table_state = -1;      // ps_controller_table_ready's answer; under setup_lock
+static mbus_table_fn mbus_table;  // set with it once its code matched (check_table); read under setup_lock
+// ps_controller_table_ready's answer: -1 not checked yet, 1 ready, 0 unsupported, PS_CONTROLLER_TABLE_RETRYING while its
+// code couldn't be copied (tried again by ps_controller_table, TABLE_TRIES in all). Under setup_lock, as the rest.
+static int table_state = -1;
+static intptr_t table_call;        // its address, once libSceMbus is up
+static int table_tries;            // copies of its code tried
+static int table_copy_rc;          // the last copy's result
+static bool table_mismatch;        // its code was copied and isn't the one checked for
+static int64_t table_tried_ms;     // when the last copy was tried
+#define TABLE_TRIES 5
 static int64_t mbus_tried_ms = -1;  // the last failed try
 // Borrowing another authid is the whole process's: one at a time (as_shellcore, and mdbg_copyout, which takes the
 // debugger's for its call).
 static pthread_mutex_t credentials_lock = PTHREAD_MUTEX_INITIALIZER;
-static bool table_code_matches(intptr_t table);
+static void check_table(void);
 
 static int64_t now_ms(void)
 {
@@ -75,16 +84,11 @@ static mbus_bind_fn setup(void)
         if (init && init(0, 0) == 0) {
             mbus_info = (mbus_info_fn)kernel_dynlib_resolve(-1, module, MBUS_INFO);
             mbus_bind = (mbus_bind_fn)kernel_dynlib_resolve(-1, module, MBUS_BIND);
-            // The table's call is checked once, when libSceMbus first comes up: a firmware whose call doesn't match keeps
-            // it off for the rest of the process.
-            if (mbus_bind && table_state < 0) {
-                const intptr_t table = kernel_dynlib_resolve(-1, module, MBUS_TABLE);
-                if (mbus_info && table_code_matches(table)) {
-                    mbus_table = (mbus_table_fn)table;
-                    table_state = 1;
-                } else {
-                    table_state = 0;
-                }
+            // The table's call is checked when libSceMbus first comes up: a firmware whose call doesn't match keeps it off
+            // for the rest of the process. A copy of its code that failed is tried again (ps_controller_table).
+            if (mbus_bind && table_state == -1) {
+                table_call = mbus_info ? kernel_dynlib_resolve(-1, module, MBUS_TABLE) : 0;
+                check_table();
             }
         }
     }
@@ -251,12 +255,14 @@ int ps_profile_owner(uint64_t device, uint32_t *user)
 #define TABLE_OWNER 0xC8
 #define CONTROLLER_TYPE 1u
 
-static bool table_code_matches(intptr_t table)
+// 1: its code matches. 0: it doesn't, or there is no such call. -1: its code couldn't be copied (*copy_rc says why).
+static int table_code_matches(intptr_t table, int *copy_rc)
 {
     static const unsigned char prologue[] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                              0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x18, 0x11, 0x00, 0x00};
     static const unsigned char entry_size[] = {0x81, 0x7d, 0x10, 0x00, 0x01, 0x00, 0x00};
-    if (table <= 0x10000 || (uint64_t)table >= 0x0000800000000000ULL) return false;
+    *copy_rc = 0;
+    if (table <= 0x10000 || (uint64_t)table >= 0x0000800000000000ULL) return 0;
     unsigned char code[TABLE_CODE_SIZE];
     memset(code, 0, sizeof code);
     // mdbg_copyout takes the debugger's authid (and capabilities) for its call: not while as_shellcore has SceShellCore's.
@@ -266,7 +272,7 @@ static bool table_code_matches(intptr_t table)
     const pid_t pid = getpid();
     const uint64_t authid = kernel_get_ucred_authid(pid);
     uint8_t caps[16], caps_after[16];
-    int rc = -1;
+    int rc = PS_PROFILE_NO_CREDENTIALS;
     if (authid && kernel_get_ucred_caps(pid, caps) == 0) {
         rc = mdbg_copyout(pid, table, code, sizeof code);
         const bool same_caps = kernel_get_ucred_caps(pid, caps_after) == 0 && memcmp(caps, caps_after, sizeof caps) == 0;
@@ -277,8 +283,44 @@ static bool table_code_matches(intptr_t table)
         }
     }
     pthread_mutex_unlock(&credentials_lock);
-    return rc == 0 && memcmp(code, prologue, sizeof prologue) == 0 &&
-           memcmp(code + 0xde, entry_size, sizeof entry_size) == 0;
+    if (rc != 0) {
+        *copy_rc = rc;
+        return -1;
+    }
+    return memcmp(code, prologue, sizeof prologue) == 0 && memcmp(code + 0xde, entry_size, sizeof entry_size) == 0;
+}
+
+// One check of the table's code (caller holds setup_lock): ready, unsupported (no such call, or another code), or, when
+// the copy failed, tried again by ps_controller_table at most once a second, TABLE_TRIES in all, then unsupported.
+static void check_table(void)
+{
+    int rc = 0;
+    const int match = table_code_matches(table_call, &rc);
+    table_tries++;
+    table_tried_ms = now_ms();
+    table_copy_rc = rc;
+    table_mismatch = match == 0;
+    if (match > 0) {
+        mbus_table = (mbus_table_fn)table_call;
+        table_state = 1;
+    } else if (match == 0 || table_tries >= TABLE_TRIES) {
+        table_state = 0;
+    } else {
+        table_state = PS_CONTROLLER_TABLE_RETRYING;
+    }
+}
+
+void ps_controller_table_why(char *text, size_t size)
+{
+    if (!text || !size) return;
+    pthread_mutex_lock(&setup_lock);
+    if (table_state == 1 || table_state == -1)
+        text[0] = 0;
+    else if (table_mismatch)
+        snprintf(text, size, table_call ? "mismatch" : "no such call");
+    else
+        snprintf(text, size, "copy rc=%d, %d of %d tries", table_copy_rc, table_tries, TABLE_TRIES);
+    pthread_mutex_unlock(&setup_lock);
 }
 
 int ps_controller_table_ready(void)
@@ -290,15 +332,27 @@ int ps_controller_table_ready(void)
     return state;
 }
 
-int ps_controller_table(ps_bus_controller *entries, int max)
+int ps_controller_table(ps_bus_controller *entries, int max, ps_bus_device *all, int all_max, int *all_count)
 {
-    if (!entries || max < 0) return PS_CONTROLLER_TABLE_DOWN;
+    if (all_count) *all_count = PS_CONTROLLER_TABLE_DOWN;
+    if (!entries || max < 0 || !all || all_max < 0 || !all_count) return PS_CONTROLLER_TABLE_DOWN;
     if (!setup()) return PS_CONTROLLER_TABLE_DOWN;
     pthread_mutex_lock(&setup_lock);
+    // A copy of its code that failed is tried again here, not in setup(): the caller holds no device between its add and
+    // its bind (input_ps5_internal.hpp, seat_mutex).
+    if (table_state == PS_CONTROLLER_TABLE_RETRYING && now_ms() - table_tried_ms >= 1000) check_table();
     const mbus_table_fn table = mbus_table;
     const mbus_info_fn info_of = mbus_info;
+    const int state = table_state;
     pthread_mutex_unlock(&setup_lock);
-    if (!table || !info_of) return PS_CONTROLLER_TABLE_UNSUPPORTED;
+    if (state == PS_CONTROLLER_TABLE_RETRYING) {
+        *all_count = PS_CONTROLLER_TABLE_RETRYING;
+        return PS_CONTROLLER_TABLE_RETRYING;
+    }
+    if (!table || !info_of) {
+        *all_count = PS_CONTROLLER_TABLE_UNSUPPORTED;
+        return PS_CONTROLLER_TABLE_UNSUPPORTED;
+    }
     // One read at a time: its buffers are big for a thread's stack, and two at once gain nothing.
     static pthread_mutex_t read_lock = PTHREAD_MUTEX_INITIALIZER;
     static _Alignas(16) uint8_t condition[TABLE_ENTRY_SIZE];
@@ -329,6 +383,24 @@ int ps_controller_table(ps_bus_controller *entries, int max)
         entry->owner_rc = info_of(entry->device, info, sizeof info);
         entry->owner_now = 0xffffffffu;
         if (!entry->owner_rc) memcpy(&entry->owner_now, info + MBUS_INFO_OWNER, sizeof entry->owner_now);
+    }
+    // Then every device, the type left any as the probe's layout query does: another kind of controller may not be type 1,
+    // and its profile then isn't known to be free (prospero::controller_table). Only what the table says, no owner query.
+    memset(condition, 0, sizeof condition);
+    memset(condition, 0xff, 16);
+    memcpy(condition + TABLE_OWNER, &any_owner, sizeof any_owner);
+    memset(found, 0, sizeof found);
+    aux_a = aux_b = -1;
+    *all_count = table(condition, 0, found, PS_CONTROLLER_TABLE_SIZE, &aux_a, &aux_b, TABLE_ENTRY_SIZE);
+    filled = *all_count < 0 ? 0 : *all_count;
+    if (filled > all_max) filled = all_max;
+    if (filled > PS_CONTROLLER_TABLE_SIZE) filled = PS_CONTROLLER_TABLE_SIZE;
+    for (int i = 0; i < filled; i++) {
+        ps_bus_device *device = &all[i];
+        memset(device, 0, sizeof *device);
+        memcpy(&device->device, found[i], sizeof device->device);
+        memcpy(&device->type, found[i] + TABLE_TYPE, sizeof device->type);
+        memcpy(&device->owner, found[i] + TABLE_OWNER, sizeof device->owner);
     }
     pthread_mutex_unlock(&read_lock);
     return count;

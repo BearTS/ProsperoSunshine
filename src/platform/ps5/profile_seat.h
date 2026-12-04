@@ -53,20 +53,34 @@ int ps_profile_owner(uint64_t device, uint32_t *user);
 // The table is off: libSceMbus isn't up (yet), or its call isn't the one checked for (its code didn't match, once at setup).
 #define PS_CONTROLLER_TABLE_DOWN (-1)
 #define PS_CONTROLLER_TABLE_UNSUPPORTED (-2)
+// Its code couldn't be copied for the check (mdbg_copyout failed): tried again at most once a second, 5 times in all.
+#define PS_CONTROLLER_TABLE_RETRYING (-3)
 typedef struct {
     uint64_t device;     // the bus id
     uint32_t type;       // 1 for the controllers asked for
-    uint32_t owner;      // the profile the table gives it to; 0 or 0xffffffff for none
+    uint32_t owner;      // the profile the table gives it to; 0, 0xff or 0xffffffff for none
     uint32_t owner_now;  // the same, asked of the device right after (ps_profile_owner)
     int owner_rc;        // that question's result, 0 for an answer
 } ps_bus_controller;
-// 1: the table can be read. 0: it can't on this firmware (unsupported), for the rest of the process. -1: libSceMbus isn't
-// up yet (down), tried again as for ps_profile_bind_ready.
+// A device of any type as the table lists it (the system's own have owner 0xff, 13.00).
+typedef struct {
+    uint64_t device;
+    uint32_t type;
+    uint32_t owner;
+} ps_bus_device;
+// 1: the table can be read. 0: it can't on this firmware (unsupported), for the rest of the process.
+// PS_CONTROLLER_TABLE_RETRYING: its code couldn't be copied yet (ps_controller_table_why). -1: libSceMbus isn't up yet
+// (down), tried again as for ps_profile_bind_ready.
 int ps_controller_table_ready(void);
+// Why the table is unsupported or retrying, for the log: "mismatch", "no such call" or "copy rc=<n>, <k> of 5 tries";
+// "" while it is ready or not checked yet.
+void ps_controller_table_why(char *text, size_t size);
 // Reads the table into entries (at most max): the number of controllers it gave, which may be more than max (only max are
-// filled), or PS_CONTROLLER_TABLE_DOWN, PS_CONTROLLER_TABLE_UNSUPPORTED or the system's error (<0). Never binds or
-// changes anything. prospero::controller_table says whether the answer can be gone by.
-int ps_controller_table(ps_bus_controller *entries, int max);
+// filled), or PS_CONTROLLER_TABLE_DOWN, PS_CONTROLLER_TABLE_UNSUPPORTED, PS_CONTROLLER_TABLE_RETRYING or the system's
+// error (<0). Then every device on the bus, of any type, into all (at most all_max), their number (or the same errors) in
+// *all_count. Never binds or changes anything. prospero::controller_table says whether the answer can be gone by. The
+// caller holds no device between its add and its bind (a failed copy of the call's code is tried again here).
+int ps_controller_table(ps_bus_controller *entries, int max, ps_bus_device *all, int all_max, int *all_count);
 // The profile's name as the console shows it, "" if unknown.
 void ps_profile_name(uint32_t user, char *name, size_t size);
 // A notification on the console's screen, for everyone in the room and in the stream.
