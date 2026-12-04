@@ -145,6 +145,8 @@ prospero::Answer unseated_pad_plays_as(const input_raw_t &input, uint32_t user, 
 // may list it for a moment after (not measured), and the cards' read of it may be a second old (cached_controller_table).
 constexpr uint32_t removed_pads_ms = 2000;
 
+}  // namespace
+
 // controller_table= in sunshine.log and host_diag.log: at the start (input()), and again whenever its state changed since
 // (libSceMbus came up after a down start; a copy of the call's code that failed was tried again, ready or off for good).
 void tell_controller_table(bool start) {
@@ -167,6 +169,8 @@ void tell_controller_table(bool start) {
                 : "libSceMbus isn't up yet; until it is, a profile signed in by someone else counts as in use"sv);
     ps_diag_log("ProsperoSunshine: host controller_table=%.*s%s\n", static_cast<int>(name.size()), name.data(), reason.c_str());
 }
+
+namespace {
 
 // The console's controller table, read once (profile_seat.h, prospero::controller_table): the controllers, then every
 // device; us: how long both took.
