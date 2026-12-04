@@ -299,10 +299,32 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             entries.push_back(entry);
         }
         const int count = table_in.ConsumeIntegralInRange<int>(-2, 18);
-        const ControllerTable table = controller_table(count, entries);
-        std::vector<uint64_t> own;
+        // The read of every device: the system's own (no owner), another kind of device on a profile, controllers.
+        std::vector<TableEntry> all;
+        const uint32_t owners[] = {0x1ea2f4d9, 0x1ea2f4da, 0, 0xff, 0xffffffffu};
+        for (size_t i = 0, n = table_in.ConsumeIntegralInRange<size_t>(0, 17); i < n; ++i) {
+            TableEntry device;
+            device.device = table_in.ConsumeIntegralInRange<uint64_t>(0, 6);
+            device.type = table_in.ConsumeIntegralInRange<uint32_t>(0, 5);
+            device.owner = owners[table_in.ConsumeIntegralInRange<size_t>(0, 4)];
+            all.push_back(device);
+        }
+        const int all_count = table_in.ConsumeIntegralInRange<int>(-2, 18);
+        const ControllerTable table = controller_table(count, entries, all_count, all);
+        OwnDevices devices;
         for (size_t i = 0, n = table_in.ConsumeIntegralInRange<size_t>(0, 3); i < n; ++i)
-            own.push_back(table_in.ConsumeIntegralInRange<uint64_t>(0, 4));
+            devices.pads.push_back(table_in.ConsumeIntegralInRange<uint32_t>(0, 4));
+        for (size_t i = 0, n = table_in.ConsumeIntegralInRange<size_t>(0, 2); i < n; ++i)
+            devices.removed.push_back(table_in.ConsumeIntegralInRange<uint32_t>(0, 6));
+        for (size_t i = 0, n = table_in.ConsumeIntegralInRange<size_t>(0, 2); i < n; ++i)
+            devices.buses.push_back(table_in.ConsumeIntegralInRange<uint64_t>(0, 6));
+        const std::vector<uint64_t> own = own_bus_ids(devices);
+        // Every device the host named is its own, none twice, and no id 0.
+        for (const uint32_t pad : devices.pads) FUZZ_CHECK(!pad || std::find(own.begin(), own.end(), uint64_t{pad}) != own.end());
+        for (const uint32_t removed : devices.removed)
+            FUZZ_CHECK(!removed || std::find(own.begin(), own.end(), uint64_t{removed}) != own.end());
+        FUZZ_CHECK(std::find(own.begin(), own.end(), uint64_t{0}) == own.end());
+        FUZZ_CHECK(std::set<uint64_t>(own.begin(), own.end()).size() == own.size());
         if (table.known()) {
             FUZZ_CHECK(count >= 0 && count < controller_table_size && table.controllers.size() == static_cast<size_t>(count));
             std::set<uint64_t> ids;
@@ -313,13 +335,31 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         } else {
             FUZZ_CHECK(table.controllers.empty());
         }
+        // The read of every device: complete only below 16, and it keeps only another kind of device with an owner.
+        FUZZ_CHECK((table.others_gap == TableGap::none) ==
+                   (all_count >= 0 && all_count < controller_table_size && static_cast<size_t>(all_count) <= all.size()));
+        for (const auto &other : table.others) FUZZ_CHECK(other.type != 1 && !owner_none(other.owner));
         int total = 0;
         for (const uint32_t user : users) {
             const int on = controllers_at_console(table, user, own);
-            FUZZ_CHECK(table.known() ? on >= 0 : on == -1);
+            if (!table.known()) FUZZ_CHECK(on == -1);
             if (on > 0) total += on;
             const Answer at = controller_at_console(table, user, own);
             FUZZ_CHECK(at == (on < 0 ? Answer::unknown : on ? Answer::yes : Answer::no));
+            // The same read without the other devices: a controller at the console stays one whatever they are (only a
+            // "no" becomes unknown), and a "no" stays one only with a complete read and no other device of a stranger's on
+            // the profile.
+            ControllerTable controllers_only = table;
+            controllers_only.others_gap = TableGap::none;
+            controllers_only.others.clear();
+            const int alone = controllers_at_console(controllers_only, user, own);
+            if (alone > 0) FUZZ_CHECK(on == alone);
+            if (on == 0) {
+                FUZZ_CHECK(alone == 0 && (!user || table.others_gap == TableGap::none));
+                for (const auto &other : table.others)
+                    FUZZ_CHECK(!user || other.owner != user || std::find(own.begin(), own.end(), other.device) != own.end());
+            }
+            FUZZ_CHECK(table_unknown_why(table, user, own).empty() == (on >= 0));
         }
         FUZZ_CHECK(total <= static_cast<int>(table.controllers.size()));
 
@@ -346,6 +386,44 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         }
         // A card is never freer than a list.
         if (join_block(use) != JoinBlock::none) FUZZ_CHECK(join_block(use, true) == join_block(use));
+
+        // What each caller does with it (join_outcome, launch_profile, padless_kbm_joins).
+        using Kind = JoinPlan::Kind;
+        for (const Kind kind : {Kind::card, Kind::list, Kind::console_user}) {
+            const JoinBlock block = join_block(use, kind == Kind::card);
+            const JoinOutcome outcome = join_outcome(kind, block);
+            // A list never stops at a busy profile, nor is a card's or the console's user's join anything but free.
+            if (kind == Kind::list) FUZZ_CHECK(outcome == (block == JoinBlock::none ? JoinOutcome::join : JoinOutcome::skip));
+            if (outcome == JoinOutcome::watch) FUZZ_CHECK(block == JoinBlock::at_console && kind != Kind::list);
+            if (outcome == JoinOutcome::in_use) FUZZ_CHECK(kind == Kind::card);
+            if (outcome == JoinOutcome::join)
+                FUZZ_CHECK(block == JoinBlock::none || (kind == Kind::console_user && block == JoinBlock::signed_in_elsewhere));
+            // A controller at the console on it: nobody joins.
+            if (use.at_console == Answer::yes) FUZZ_CHECK(outcome != JoinOutcome::join);
+            // Unknown: what add_pad did before the table.
+            if (use.at_console == Answer::unknown && kind == Kind::card)
+                FUZZ_CHECK(outcome == (block == JoinBlock::none                                              ? JoinOutcome::join
+                                       : block == JoinBlock::held || block == JoinBlock::signed_in_elsewhere ? JoinOutcome::in_use
+                                                                                                             : JoinOutcome::skip));
+        }
+        // The game's start makes a profile the host's only when the host signed it in (now or before): one signed in at the
+        // console is joined as it is, and only where the table shows no controller on it.
+        const LaunchProfile launch = launch_profile(use);
+        if (launch == LaunchProfile::join_as_is)
+            FUZZ_CHECK(use.signed_in == Answer::yes && !use.host_signed_in && use.at_console == Answer::no);
+        if (launch == LaunchProfile::adopt) FUZZ_CHECK(use.host_signed_in && use.signed_in == Answer::yes);
+        if (launch == LaunchProfile::sign_in) FUZZ_CHECK(use.signed_in == Answer::no);
+        FUZZ_CHECK((launch == LaunchProfile::skip) == (join_block(use) != JoinBlock::none));
+        // A device's own keyboard and mouse: as its first controller would, until they sit in it; then only another
+        // controller of the host's, or the console not answering, takes them away.
+        for (const bool card : {false, true}) {
+            const auto kind = card ? PadlessKbm::card : PadlessKbm::console_user;
+            const JoinBlock block = join_block(use, card);
+            FUZZ_CHECK(padless_kbm_joins(kind, block, false) ==
+                       (join_outcome(card ? Kind::card : Kind::console_user, block) == JoinOutcome::join));
+            FUZZ_CHECK(padless_kbm_joins(kind, block, true) == (block != JoinBlock::held && block != JoinBlock::unknown));
+            FUZZ_CHECK(!padless_kbm_joins(PadlessKbm::none, block, table_in.ConsumeBool()));
+        }
     }
     return 0;
 }

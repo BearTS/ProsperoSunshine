@@ -364,26 +364,33 @@ int main() {
     // said the same owner as the table.
     {
         const uint32_t user1 = 0x1ea2f4d9, user2 = 0x1ea2f4da;
+        // The read of every device: none but the controllers (complete, nothing else on a profile).
+        const auto read = [](int count, const std::vector<TableEntry> &entries) { return controller_table(count, entries, 0, {}); };
         const TableEntry dualsense{0x1d030d, 1, user1, user1, 0}, stream{0x1e030c, 1, user1, user1, 0};
-        assert(controller_table(-1, {}).gap == TableGap::unread && !controller_table(-1, {}).known());
-        assert(controller_table(static_cast<int>(0x809b0005u), {}).gap == TableGap::unread);
-        const auto empty = controller_table(0, {});
+        assert(read(-1, {}).gap == TableGap::unread && !read(-1, {}).known());
+        assert(read(static_cast<int>(0x809b0005u), {}).gap == TableGap::unread);
+        const auto empty = read(0, {});
         assert(empty.known() && empty.controllers.empty());
-        const auto both = controller_table(2, {dualsense, stream});
+        const auto both = read(2, {dualsense, stream});
         assert(both.known() && both.controllers.size() == 2 && both.controllers[0] == std::make_pair(uint64_t{0x1d030d}, user1));
         // A controller given to nobody (all ones) is on no profile.
-        const auto nobody = controller_table(1, {{0x1d030d, 1, 0xffffffffu, 0xffffffffu, 0}});
+        const auto nobody = read(1, {{0x1d030d, 1, 0xffffffffu, 0xffffffffu, 0}});
         assert(nobody.known() && nobody.controllers[0].second == 0);
+        // The table's none (all ones) and the device's (0) are the same answer, not an owner that changed; 0xff too.
+        assert(read(1, {{0x1d030d, 1, 0xffffffffu, 0, 0}}).known());
+        assert(read(1, {{0x1d030d, 1, 0, 0xffffffffu, 0}}).known());
+        assert(read(1, {{0x1d030d, 1, 0xffu, 0, 0}}).known());
+        assert(owner_none(0) && owner_none(0xff) && owner_none(UINT32_MAX) && !owner_none(user1));
         // 16 may not be all of them; more than were filled the same.
-        assert(controller_table(16, std::vector<TableEntry>(16, dualsense)).gap == TableGap::full);
-        assert(controller_table(3, {dualsense, stream}).gap == TableGap::full);
-        assert(controller_table(1, {{0, 1, user1, user1, 0}}).gap == TableGap::bad_id);
-        assert(controller_table(1, {{UINT64_MAX, 1, user1, user1, 0}}).gap == TableGap::bad_id);
-        assert(controller_table(2, {dualsense, dualsense}).gap == TableGap::twice);
-        assert(controller_table(2, {dualsense, {0x2000000660100, 3, user1, user1, 0}}).gap == TableGap::other_type);
-        assert(controller_table(1, {{0x1d030d, 1, user1, 0xffffffffu, static_cast<int>(0x809b0005)}}).gap ==
-               TableGap::owner_unknown);
-        assert(controller_table(1, {{0x1d030d, 1, user1, user2, 0}}).gap == TableGap::owner_changed);
+        assert(read(16, std::vector<TableEntry>(16, dualsense)).gap == TableGap::full);
+        assert(read(3, {dualsense, stream}).gap == TableGap::full);
+        assert(read(1, {{0, 1, user1, user1, 0}}).gap == TableGap::bad_id);
+        assert(read(1, {{UINT64_MAX, 1, user1, user1, 0}}).gap == TableGap::bad_id);
+        assert(read(2, {dualsense, dualsense}).gap == TableGap::twice);
+        assert(read(2, {dualsense, {0x2000000660100, 3, user1, user1, 0}}).gap == TableGap::other_type);
+        assert(read(1, {{0x1d030d, 1, user1, 0xffffffffu, static_cast<int>(0x809b0005)}}).gap == TableGap::owner_unknown);
+        assert(read(1, {{0x1d030d, 1, user1, user2, 0}}).gap == TableGap::owner_changed);
+        assert(read(1, {{0x1d030d, 1, user1, 0, 0}}).gap == TableGap::owner_changed);
         assert(std::string(table_gap_name(TableGap::owner_changed)) == "owner changed");
 
         // Per profile: those that aren't the host's own. The tools' RemoteEye pad is one like a DualSense.
@@ -392,11 +399,66 @@ int main() {
         assert(controllers_at_console(both, user1, {}) == 2);
         assert(controllers_at_console(both, user2, own) == 0 && controller_at_console(both, user2, own) == Answer::no);
         // The host's own pad alone on it: free for the table (whose pad it is, ProfileUse::held_by_host says).
-        const auto own_only = controller_table(1, {stream});
+        const auto own_only = read(1, {stream});
         assert(controller_at_console(own_only, user1, own) == Answer::no);
-        assert(controllers_at_console(controller_table(-1, {}), user1, own) == -1);
-        assert(controller_at_console(controller_table(16, std::vector<TableEntry>(16, dualsense)), user1, own) == Answer::unknown);
+        assert(controllers_at_console(read(-1, {}), user1, own) == -1);
+        assert(controller_at_console(read(16, std::vector<TableEntry>(16, dualsense)), user1, own) == Answer::unknown);
         assert(controllers_at_console(both, 0, own) == 0);
+        assert(table_unknown_why(both, user1, own).empty() && table_unknown_why(read(-1, {}), user1, own) == "unread");
+
+        // The read of every device (S2): the system's own devices (no owner) don't count; another kind of device on a
+        // profile that isn't the host's makes that profile unknown, and only a "no" becomes unknown: a controller at the
+        // console stays one. Run B on 13.00 listed types 4, 5 and 2 with owner 0xff.
+        const std::vector<TableEntry> system{{0x0011000000000001, 4, 0xff, 0, 0},
+                                             {0x0012000000000001, 5, 0xff, 0, 0},
+                                             {0x0013000000000001, 2, 0xff, 0, 0},
+                                             {0x0002000000000000, 2, 0xffffffffu, 0, 0}};
+        auto with_system = system;
+        with_system.push_back(stream);
+        const auto quiet = controller_table(1, {stream}, static_cast<int>(with_system.size()), with_system);
+        assert(quiet.known() && quiet.others.empty() && quiet.records == 5);
+        assert(controller_at_console(quiet, user1, own) == Answer::no && controller_at_console(quiet, user2, own) == Answer::no);
+        auto with_other = with_system;
+        with_other.push_back({0x0003000000001234, 3, user1, 0, 0});
+        const auto other = controller_table(1, {stream}, static_cast<int>(with_other.size()), with_other);
+        assert(other.known() && other.others.size() == 1);
+        assert(controller_at_console(other, user1, own) == Answer::unknown &&
+               controller_at_console(other, user2, own) == Answer::no);
+        assert(table_unknown_why(other, user1, own) == "other device type 3 on it" && table_unknown_why(other, user2, own).empty());
+        // ... unless it is the host's own (a device's keyboard, seated by its typed bus id).
+        const std::vector<uint64_t> own_kbd{0x1e030c, 0x0003000000001234};
+        assert(controller_at_console(other, user1, own_kbd) == Answer::no);
+        // A controller at the console beside it: still yes.
+        const auto other_and_pad = controller_table(2, {dualsense, stream}, static_cast<int>(with_other.size()), with_other);
+        assert(controllers_at_console(other_and_pad, user1, own) == 1);
+        // The read of every device failed or came back full: every profile without a controller at the console on it is
+        // unknown, one with a controller stays in use.
+        for (const int all : {-1, 16}) {
+            const auto gap = controller_table(2, {dualsense, stream}, all, std::vector<TableEntry>(16, dualsense));
+            assert(gap.known() && gap.others_gap == (all < 0 ? TableGap::unread : TableGap::full));
+            assert(controller_at_console(gap, user2, own) == Answer::unknown &&
+                   controller_at_console(gap, user1, own) == Answer::yes);
+            assert(table_unknown_why(gap, user2, own) == (all < 0 ? "other devices unread" : "other devices full"));
+        }
+        assert(controller_table(0, {}, 5, system).others_gap == TableGap::full);
+
+        // The host's own devices (own_bus_ids): its pads, those removed lately or whose removal failed, its keyboards and
+        // mice by their handle and by their typed bus id, and the ids its devices' own were seated by; 0 is no device.
+        OwnDevices devices;
+        devices.pads = {0x1e030c, 0};
+        devices.removed = {0x1d030d};
+        devices.keyboards = {0x1234};
+        devices.mice = {0x1235};
+        devices.buses = {0x0003000000001234, 0};
+        const auto ids = own_bus_ids(devices);
+        const auto has = [&](uint64_t id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+        assert(has(0x1e030c) && has(0x1d030d) && has(0x00030000001d030d) && has(0x00040000001d030d));
+        assert(has(0x1234) && has(0x0003000000001234) && has(0x1235) && has(0x0004000000001235) && !has(0x0004000000001234));
+        assert(!has(0) && ids.size() == 8);
+        // A pad removed a moment ago and still in the table doesn't count as a controller at the console.
+        const auto lingering = read(1, {dualsense});
+        assert(controller_at_console(lingering, user1, ids) == Answer::no &&
+               controller_at_console(lingering, user1, {}) == Answer::yes);
 
         ProfileUse use;
         // A card of a profile someone signed in at the console without a controller on it plays; with one it watches;
@@ -426,24 +488,73 @@ int main() {
         assert(join_block({false, Answer::no, false, false, Answer::no}) == JoinBlock::none);
         assert(join_block({false, Answer::no, false, false, Answer::yes}) == JoinBlock::at_console);
 
-        // The console's user (add_pad): signed in by someone else, it binds beside them only where the table can't be
-        // read; with a controller at the console on it, the pad watches; without one, it binds.
-        const auto console_user_block = [](const ProfileUse &u) {
-            const auto block = join_block(u);
-            return block == JoinBlock::signed_in_elsewhere ? JoinBlock::none : block;
+        // What each kind of controller does with it (join_outcome, add_pad): a card or the console's user with a controller
+        // at the console on its profile watches and tries again at a press; a list goes on to its next profile, it never
+        // stops at a busy one; a card someone else has is in use for the stream; the console's user joins one signed in
+        // elsewhere.
+        using Kind = JoinPlan::Kind;
+        assert(join_outcome(Kind::card, JoinBlock::at_console) == JoinOutcome::watch);
+        assert(join_outcome(Kind::console_user, JoinBlock::at_console) == JoinOutcome::watch);
+        for (const auto block : {JoinBlock::at_console, JoinBlock::held, JoinBlock::signed_in_elsewhere, JoinBlock::unknown})
+            assert(join_outcome(Kind::list, block) == JoinOutcome::skip);
+        assert(join_outcome(Kind::list, JoinBlock::none) == JoinOutcome::join);
+        assert(join_outcome(Kind::card, JoinBlock::held) == JoinOutcome::in_use);
+        assert(join_outcome(Kind::card, JoinBlock::signed_in_elsewhere) == JoinOutcome::in_use);
+        assert(join_outcome(Kind::card, JoinBlock::unknown) == JoinOutcome::skip);
+        assert(join_outcome(Kind::console_user, JoinBlock::signed_in_elsewhere) == JoinOutcome::join);
+        assert(join_outcome(Kind::console_user, JoinBlock::held) == JoinOutcome::skip);
+        assert(join_outcome(Kind::console_user, JoinBlock::unknown) == JoinOutcome::skip);
+        // The console's user signed in by someone else: beside them only where the table can't be read or shows no
+        // controller on it; with one, the pad watches.
+        const auto console_user_outcome = [&](Answer at) {
+            return join_outcome(Kind::console_user, join_block({false, Answer::yes, false, false, at}));
         };
-        assert(console_user_block({false, Answer::yes, false, false, Answer::unknown}) == JoinBlock::none);
-        assert(console_user_block({false, Answer::yes, false, false, Answer::no}) == JoinBlock::none);
-        assert(console_user_block({false, Answer::yes, false, false, Answer::yes}) == JoinBlock::at_console);
+        assert(console_user_outcome(Answer::unknown) == JoinOutcome::join);
+        assert(console_user_outcome(Answer::no) == JoinOutcome::join);
+        assert(console_user_outcome(Answer::yes) == JoinOutcome::watch);
+
+        // A device's own keyboard and mouse (padless_kbm_joins): as the first controller would, until one of them sits in
+        // the profile; from then on a controller at the console that came, or a table that can't be read any more, doesn't
+        // take them away (S3). Another controller of the host's in it, or the console not answering, does.
+        assert(!padless_kbm_joins(PadlessKbm::card, JoinBlock::at_console, false));
+        assert(padless_kbm_joins(PadlessKbm::card, JoinBlock::at_console, true));
+        assert(!padless_kbm_joins(PadlessKbm::console_user, JoinBlock::at_console, false));
+        assert(padless_kbm_joins(PadlessKbm::console_user, JoinBlock::at_console, true));
+        assert(!padless_kbm_joins(PadlessKbm::card, JoinBlock::signed_in_elsewhere, false));
+        assert(padless_kbm_joins(PadlessKbm::card, JoinBlock::signed_in_elsewhere, true));
+        assert(padless_kbm_joins(PadlessKbm::console_user, JoinBlock::signed_in_elsewhere, false));
+        for (const bool sits : {false, true}) {
+            assert(!padless_kbm_joins(PadlessKbm::card, JoinBlock::held, sits));
+            assert(!padless_kbm_joins(PadlessKbm::console_user, JoinBlock::held, sits));
+            assert(!padless_kbm_joins(PadlessKbm::card, JoinBlock::unknown, sits));
+            assert(!padless_kbm_joins(PadlessKbm::none, JoinBlock::none, sits));
+            assert(padless_kbm_joins(PadlessKbm::card, JoinBlock::none, sits));
+        }
+
+        // A game started while nobody is in front (launch_profile): signed in by the host first when it isn't; one the host
+        // signed in or kept is adopted with its grace; one someone signed in at the console without a controller on it is
+        // joined as it is and never becomes the host's; with a controller on it, or where the table can't be read, it is
+        // skipped.
+        assert(launch_profile({false, Answer::no, false, false, Answer::no}) == LaunchProfile::sign_in);
+        assert(launch_profile({false, Answer::no, false, false, Answer::unknown}) == LaunchProfile::sign_in);
+        assert(launch_profile({false, Answer::yes, true, false, Answer::no}) == LaunchProfile::adopt);
+        assert(launch_profile({false, Answer::yes, true, false, Answer::unknown}) == LaunchProfile::adopt);
+        assert(launch_profile({false, Answer::yes, false, false, Answer::no}) == LaunchProfile::join_as_is);
+        assert(launch_profile({false, Answer::yes, false, false, Answer::unknown}) == LaunchProfile::skip);
+        assert(launch_profile({false, Answer::yes, false, false, Answer::yes}) == LaunchProfile::skip);
+        assert(launch_profile({false, Answer::yes, true, false, Answer::yes}) == LaunchProfile::skip);
+        assert(launch_profile({true, Answer::yes, true, false, Answer::no}) == LaunchProfile::skip);
+        assert(launch_profile({false, Answer::unknown, false, false, Answer::no}) == LaunchProfile::skip);
 
         // A device's own pad of the host doesn't keep the device out of the profile in the table (a quick reconnect keeps
         // its pad): with its id in own, User1 has no controller at the console; the tools' pad beside it does.
-        const auto table = controller_table(2, {dualsense, stream});
-        assert(controller_at_console(controller_table(1, {stream}), user1, own) == Answer::no);
+        const auto table = read(2, {dualsense, stream});
+        assert(controller_at_console(read(1, {stream}), user1, own) == Answer::no);
         const ProfileUse with_tools{false, Answer::yes, false, false, controller_at_console(table, user1, own)};
         assert(join_block(with_tools, true) == JoinBlock::at_console);
 
-        // Where the table can't be read, every decision is the one before it, for every case.
+        // Where the table can't be read, every decision is the one before it, for every case: join_block, and what a
+        // card, a list and the console's user do with it (add_pad at c66b4ed), and the game's start.
         for (int held_by_host = 0; held_by_host < 2; ++held_by_host)
             for (int signed_in = 0; signed_in < 3; ++signed_in)
                 for (int host_signed_in = 0; host_signed_in < 2; ++host_signed_in)
@@ -459,18 +570,46 @@ int main() {
                             else if (u.signed_in == Answer::yes && (!u.host_signed_in || (card && u.for_other_device)))
                                 before = JoinBlock::signed_in_elsewhere;
                             assert(join_block(u, card != 0) == before);
+                            const auto block = join_block(u, card != 0);
+                            if (card) {
+                                const auto was = block == JoinBlock::none ? JoinOutcome::join
+                                                 : block == JoinBlock::held || block == JoinBlock::signed_in_elsewhere
+                                                     ? JoinOutcome::in_use
+                                                     : JoinOutcome::skip;
+                                assert(join_outcome(Kind::card, block) == was);
+                            } else {
+                                assert(join_outcome(Kind::list, block) ==
+                                       (block == JoinBlock::none ? JoinOutcome::join : JoinOutcome::skip));
+                                assert(join_outcome(Kind::console_user, block) ==
+                                       (block == JoinBlock::none || block == JoinBlock::signed_in_elsewhere ? JoinOutcome::join
+                                                                                                            : JoinOutcome::skip));
+                                const auto launch = launch_profile(u);
+                                const auto launch_was = block != JoinBlock::none    ? LaunchProfile::skip
+                                                        : u.signed_in == Answer::no ? LaunchProfile::sign_in
+                                                                                    : LaunchProfile::adopt;
+                                assert(launch == launch_was);
+                            }
                         }
 
-        // A profile someone signed in at the console stays theirs: a pad of the host joining it doesn't make it the
-        // host's, and the host never signs it out, nor holds it for a device.
+        // Rule 5: a profile someone signed in at the console stays theirs. A card's controller joins it as it is (no
+        // sign-in), a list's and a game's start the same; it leaves; the host starts no grace for it, never signs it out,
+        // never holds it for a device, and another device's card of it is free again with no controller on it.
         HostProfiles host;
+        const ProfileUse at_tv{false, Answer::yes, host.knows(user1), host.for_other_device(user1, "device-a"), Answer::no};
+        assert(join_outcome(Kind::card, join_block(at_tv, true)) == JoinOutcome::join);
+        assert(join_outcome(Kind::list, join_block(at_tv)) == JoinOutcome::join);
+        assert(join_outcome(Kind::console_user, join_block(at_tv)) == JoinOutcome::join);
+        assert(launch_profile(at_tv) == LaunchProfile::join_as_is);
+        // The pad sits in it (add_pad: no sign-in, as it is signed in; HostProfiles::seat), then leaves.
         host.seat(user1, "device-a");
         assert(!host.knows(user1) && host.device_of(user1).empty() && !host.for_other_device(user1, "device-b"));
-        assert(sign_out({false, false, Answer::no, Answer::no, Answer::no}) == SignOut::never);
+        assert(!starts_grace(host, user1, false));
         assert(sign_out({host.signed_in_by_host(user1), false, Answer::no, Answer::no, Answer::no}) == SignOut::never);
-        // Another device's card of it, once that pad left: free again where the table shows no controller on it.
         assert(join_block({false, Answer::yes, host.knows(user1), host.for_other_device(user1, "device-b"), Answer::no}, true) ==
                JoinBlock::none);
+        // One the host signed in does start its grace once its last controller left, and not while one sits in it.
+        host.add(user2, "device-a");
+        assert(starts_grace(host, user2, false) && !starts_grace(host, user2, true) && !starts_grace(host, 0, false));
     }
     return 0;
 }

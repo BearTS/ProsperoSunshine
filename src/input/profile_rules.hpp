@@ -32,17 +32,21 @@ enum class Answer { no, yes, unknown };
 // (src/probes/pad_profile_census): measured on 10.20 (PS5 Pro, DualSense controllers) and on 13.00 (standard PS5, the
 // tools' pad standing in for a DualSense).
 
-// One controller as read: what the table said, and what the device said of its owner right after.
+// One device as read: what the table said, and, for a controller, what the device said of its owner right after.
 struct TableEntry {
     uint64_t device = 0;
     uint32_t type = 0;       // 1 for a controller
-    uint32_t owner = 0;      // 0 or 0xffffffff for none
+    uint32_t owner = 0;      // the profile it is given to; none: owner_none
     uint32_t owner_now = 0;  // the device's own answer
     int owner_rc = 0;        // 0 when the device answered
 };
 
 // The table holds 16 at most: with 16 in it, more may not have fit.
 constexpr int controller_table_size = 16;
+
+// An owner that is no profile: 0 (the device's own answer for none), all ones (the table's) and 0xff (the system's own
+// devices in the table, 13.00).
+inline bool owner_none(uint32_t owner) { return owner == 0 || owner == 0xffu || owner == UINT32_MAX; }
 
 // Why a read of the table can't be gone by (none: it can). Then every decision is made as before the table: a profile
 // counts by whether it is signed in.
@@ -53,6 +57,7 @@ constexpr int controller_table_size = 16;
 //   other_type     a device that isn't a controller
 //   owner_unknown  the device didn't say whose it is (gone in between, most likely)
 //   owner_changed  it said another profile than the table: it was moving
+// For the read of every device (ControllerTable::others_gap) only unread and full.
 enum class TableGap { none, unread, full, bad_id, twice, other_type, owner_unknown, owner_changed };
 
 inline const char *table_gap_name(TableGap gap) {
@@ -69,16 +74,44 @@ inline const char *table_gap_name(TableGap gap) {
     return "unread";
 }
 
-// One read as a decision goes by: the controllers and the profile each is given to (0 for none).
+// A device on the bus that isn't a controller (type 1) and is given to a profile. Only controllers were measured in the
+// table (a DualSense on 10.20, the tools' pad on 13.00). Another kind of controller may be listed with another type, so
+// such a device on a profile makes it unknown for that profile (the rule before the table), unless it is the host's own
+// (its keyboards and mice are types 3 and 4). The system's own devices (types 2, 4 and 5 on 13.00) have no owner.
+struct OtherDevice {
+    uint64_t device = 0;
+    uint32_t type = 0;
+    uint32_t owner = 0;
+};
+
+// One read as a decision goes by: the controllers and the profile each is given to (0 for none), and the other devices
+// given to a profile, from a second read of every device. gap: the controllers' read. others_gap: the read of every
+// device; while that is unread or full, a profile without a controller at the console on it is unknown, as any device on
+// it may be missing. records: how many devices that read had (-1 unread), for the log.
 struct ControllerTable {
     TableGap gap = TableGap::unread;
+    TableGap others_gap = TableGap::unread;
     std::vector<std::pair<uint64_t, uint32_t>> controllers;
+    std::vector<OtherDevice> others;
+    int records = -1;
     bool known() const { return gap == TableGap::none; }
 };
 
-// count: what the call returned (< 0: unread). entries: those it filled, count of them unless it gave more than fit.
-inline ControllerTable controller_table(int count, const std::vector<TableEntry> &entries) {
+// count: what the controllers' call returned (< 0: unread). entries: those it filled, count of them unless it gave more
+// than fit. all_count and all: the same for the read of every device.
+inline ControllerTable controller_table(int count, const std::vector<TableEntry> &entries, int all_count,
+                                        const std::vector<TableEntry> &all) {
     ControllerTable table;
+    table.records = all_count < 0 ? -1 : all_count;
+    if (all_count < 0)
+        table.others_gap = TableGap::unread;
+    else if (all_count >= controller_table_size || static_cast<std::size_t>(all_count) > all.size())
+        table.others_gap = TableGap::full;
+    else {
+        table.others_gap = TableGap::none;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(all_count); ++i)
+            if (all[i].type != 1 && !owner_none(all[i].owner)) table.others.push_back({all[i].device, all[i].type, all[i].owner});
+    }
     if (count < 0) return table;
     if (count >= controller_table_size || static_cast<std::size_t>(count) > entries.size()) {
         table.gap = TableGap::full;
@@ -87,6 +120,8 @@ inline ControllerTable controller_table(int count, const std::vector<TableEntry>
     std::vector<std::pair<uint64_t, uint32_t>> found;
     for (std::size_t i = 0; i < static_cast<std::size_t>(count); ++i) {
         const TableEntry &entry = entries[i];
+        const uint32_t owner = owner_none(entry.owner) ? 0 : entry.owner;
+        const uint32_t owner_now = owner_none(entry.owner_now) ? 0 : entry.owner_now;
         auto gap = TableGap::none;
         if (!entry.device || entry.device == UINT64_MAX)
             gap = TableGap::bad_id;
@@ -96,34 +131,86 @@ inline ControllerTable controller_table(int count, const std::vector<TableEntry>
             gap = TableGap::other_type;
         else if (entry.owner_rc != 0)
             gap = TableGap::owner_unknown;
-        else if (entry.owner_now != entry.owner)
+        else if (owner_now != owner)
             gap = TableGap::owner_changed;
         if (gap != TableGap::none) {
             table.gap = gap;
             return table;
         }
-        found.emplace_back(entry.device, entry.owner == UINT32_MAX ? 0 : entry.owner);
+        found.emplace_back(entry.device, owner);
     }
     table.gap = TableGap::none;
     table.controllers = std::move(found);
     return table;
 }
 
-// The controllers on the profile that aren't the host's own, -1 while the table can't be gone by. own: the bus ids of the
-// host's controllers, of every device: who plays on those the host knows itself (ProfileUse::held_by_host), and a
-// device's own don't keep it out (a quick reconnect keeps its pad).
+// The host's own devices on the bus, of every device it streams to: who plays on its pads the host knows itself
+// (ProfileUse::held_by_host), and a device's own don't keep it out (a quick reconnect keeps its pad).
+//   pads       the handles of its pads (ps_pad_device_id: the table lists a pad by it)
+//   removed    the handles of the pads, keyboards and mice it removed lately (the table may list one for a moment after),
+//              and of those whose removal failed (they may stay on the bus for good)
+//   keyboards  the handles of its keyboards, mice the same (the bus knows them as the handle with their type, 3 or 4, in
+//              bits 48 and up, or as the bare handle)
+//   buses      the bus ids its devices' own keyboards and mice were seated by
+struct OwnDevices {
+    std::vector<uint32_t> pads, removed, keyboards, mice;
+    std::vector<uint64_t> buses;
+};
+
+inline std::vector<uint64_t> own_bus_ids(const OwnDevices &devices) {
+    std::vector<uint64_t> own;
+    const auto add = [&](uint64_t id) {
+        if (id && std::find(own.begin(), own.end(), id) == own.end()) own.push_back(id);
+    };
+    const auto add_typed = [&](uint32_t handle, uint64_t type) {
+        if (!handle) return;
+        add(handle);
+        add(uint64_t{handle} | type << 48);
+    };
+    for (const uint32_t pad : devices.pads) add(pad);
+    for (const uint32_t handle : devices.removed) {
+        add_typed(handle, 3);
+        add(uint64_t{handle} | uint64_t{4} << 48);
+    }
+    for (const uint32_t keyboard : devices.keyboards) add_typed(keyboard, 3);
+    for (const uint32_t mouse : devices.mice) add_typed(mouse, 4);
+    for (const uint64_t bus : devices.buses) add(bus);
+    return own;
+}
+
+// The controllers on the profile that aren't the host's own, -1 while the table can't be gone by for it. own: the bus ids
+// of the host's devices (own_bus_ids). A controller at the console on it counts whatever the other devices are; without
+// one, the profile is unknown while the read of every device is incomplete, or another kind of device that isn't the
+// host's is on it (OtherDevice).
 inline int controllers_at_console(const ControllerTable &table, uint32_t user, const std::vector<uint64_t> &own) {
     if (!table.known()) return -1;
     if (!user) return 0;
+    const auto mine = [&](uint64_t device) { return std::find(own.begin(), own.end(), device) != own.end(); };
     int count = 0;
     for (const auto &[device, owner] : table.controllers)
-        if (owner == user && std::find(own.begin(), own.end(), device) == own.end()) ++count;
-    return count;
+        if (owner == user && !mine(device)) ++count;
+    if (count) return count;
+    if (table.others_gap != TableGap::none) return -1;
+    for (const auto &other : table.others)
+        if (other.owner == user && !mine(other.device)) return -1;
+    return 0;
 }
 
 inline Answer controller_at_console(const ControllerTable &table, uint32_t user, const std::vector<uint64_t> &own) {
     const int count = controllers_at_console(table, user, own);
     return count < 0 ? Answer::unknown : count ? Answer::yes : Answer::no;
+}
+
+// Why the table can't be gone by for the profile, for the log ("" when it can): the controllers' read, the read of every
+// device, or another kind of device on it ("other device type 3 on it").
+inline std::string table_unknown_why(const ControllerTable &table, uint32_t user, const std::vector<uint64_t> &own) {
+    if (!table.known()) return table_gap_name(table.gap);
+    if (!user || controllers_at_console(table, user, own) >= 0) return {};
+    if (table.others_gap != TableGap::none) return std::string("other devices ") + table_gap_name(table.others_gap);
+    for (const auto &other : table.others)
+        if (other.owner == user && std::find(own.begin(), own.end(), other.device) == own.end())
+            return "other device type " + std::to_string(other.type) + " on it";
+    return {};
 }
 
 // --- Joining a profile ---
@@ -217,6 +304,28 @@ inline JoinPlan join_plan(const std::optional<ProfileSet> &set, uint32_t picked,
     return {JoinPlan::Kind::watch, {}};
 }
 
+// What a controller of a plan's kind does with a profile join_block answered for (add_pad; a device's own keyboard and
+// mouse the same, padless_kbm_outcome).
+//   join    it plays as it, signed in first if it isn't
+//   watch   a card or the console's user with a controller at the console on it: the controller only watches, and a
+//           press tries again (at most once a second), so it joins once that controller is off
+//   in_use  a card someone else has (held, or signed in elsewhere): it only watches for the rest of the stream
+//   skip    a list goes on to its next profile, whatever keeps it out of this one (a controller at the console too); the
+//           console's user, with no other, watches
+// The console's user is joined beside a profile signed in elsewhere: where the controller table can be read, that one has
+// no controller on it, and where it can't, as before cards.
+enum class JoinOutcome { join, watch, in_use, skip };
+
+inline JoinOutcome join_outcome(JoinPlan::Kind kind, JoinBlock block) {
+    using Kind = JoinPlan::Kind;
+    if (block == JoinBlock::none) return JoinOutcome::join;
+    if (kind == Kind::list) return JoinOutcome::skip;
+    if (block == JoinBlock::at_console && (kind == Kind::card || kind == Kind::console_user)) return JoinOutcome::watch;
+    if (kind == Kind::card && (block == JoinBlock::held || block == JoinBlock::signed_in_elsewhere)) return JoinOutcome::in_use;
+    if (kind == Kind::console_user && block == JoinBlock::signed_in_elsewhere) return JoinOutcome::join;
+    return JoinOutcome::skip;
+}
+
 // --- Seating a device in its profile right after its add ---
 
 // How long after its add returned a device's bind to its profile may answer and still count as in time. The login manager
@@ -274,6 +383,21 @@ inline LaunchSignIn launch_sign_in(const std::optional<ProfileSet> &set, Answer 
     if (!set || set->free || set->users.empty()) return LaunchSignIn::no;
     if (someone_in_front == Answer::unknown) return LaunchSignIn::unknown;
     return someone_in_front == Answer::no ? LaunchSignIn::yes : LaunchSignIn::no;
+}
+
+// What the game's start does with one of the device's profiles (sign_in_for_launch, in join_order):
+//   skip        it may not join it (join_block, as a list): the next one
+//   sign_in     it isn't signed in: the host signs it in, and it is the host's (HostProfiles::add), signed out
+//               sign_out_grace from now unless a controller of the device joins it
+//   join_as_is  someone signed it in at the console and no controller is on it there (the controller table): the game
+//               starts for it, and it stays the console's: never the host's, never signed out by the host
+//   adopt       the host signed it in, or kept it: the game makes it the host's again at once, with its grace
+enum class LaunchProfile { skip, sign_in, join_as_is, adopt };
+
+inline LaunchProfile launch_profile(const ProfileUse &use) {
+    if (join_block(use) != JoinBlock::none) return LaunchProfile::skip;
+    if (use.signed_in == Answer::no) return LaunchProfile::sign_in;
+    return use.host_signed_in ? LaunchProfile::adopt : LaunchProfile::join_as_is;
 }
 
 // --- The console's welcome screen over that game ---
@@ -420,6 +544,14 @@ private:
     }
 };
 
+// Whether a profile's last controller of the host leaving starts its sign_out_grace (release_profile): only for one the
+// host signed in. One someone signed in at the console stays theirs, with its game, also after the host's controllers
+// played as it (a card of it, a list's, the console's user, a game started for it: LaunchProfile::join_as_is).
+// seated: a controller of the host still sits in it.
+inline bool starts_grace(const HostProfiles &host, uint32_t user, bool seated) {
+    return user && host.signed_in_by_host(user) && !seated;
+}
+
 // --- Keyboard and mouse ---
 
 // Where a key or a mouse button goes: the console's shared keyboard and mouse, the device's own (seated in its profile),
@@ -450,6 +582,19 @@ inline PadlessKbm padless_kbm(const std::optional<ProfileSet> &set, uint32_t pic
     if (may_play_as(set, picked)) return PadlessKbm::card;
     if ((!set || set->free) && !picked) return PadlessKbm::console_user;
     return PadlessKbm::none;
+}
+
+// Whether a device's own keyboard and mouse may sit in the profile (padless_kbm_seat): as its first controller would
+// (join_outcome for a card or the console's user). sits_in_it: one of them was added in that profile already. Then they
+// stay there while the stream goes on, as its controllers do: a controller at the console that came since, or a table
+// that can't be read any more (one signed in at the console then counts as someone else's), doesn't take them away; the
+// test is made before they are added, and again when they come back after leaving. Another controller of the host's in
+// it (held), or the console not saying whether it is signed in, still does, as before.
+inline bool padless_kbm_joins(PadlessKbm kind, JoinBlock block, bool sits_in_it) {
+    if (kind == PadlessKbm::none) return false;
+    if (sits_in_it && (block == JoinBlock::at_console || block == JoinBlock::signed_in_elsewhere)) return true;
+    const auto plan = kind == PadlessKbm::card ? JoinPlan::Kind::card : JoinPlan::Kind::console_user;
+    return join_outcome(plan, block) == JoinOutcome::join;
 }
 
 // --- The console's user ---
