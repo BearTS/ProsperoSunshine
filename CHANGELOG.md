@@ -45,6 +45,20 @@ than the one for Windows.
     is taken, only watch, and the console tells the player to pick a card or to have the device given its profiles. A
     Quick Play guest, which needed the question, can't be added for now.
   - A card's Quit closes no game (`close_game_on_quit`), also when it comes after the card's stream ended.
+- **A profile is in use while a controller at the console is on it, and free while none is, also when someone signed it
+  in there.** The host reads the console's list of controllers and their profiles, as the contributor of PR 70 found it
+  with a probe (`src/probes/pad_profile_census/`), and leaves its own stream controllers out. A profile signed in at the
+  console without a controller on it carried **Spectator only** for every card and every device's list: its card plays
+  now, the host doesn't sign it in and never signs it out, so one person with one profile can stream it from away. One
+  with a controller at the console on it (a DualSense, the test tools' pad) is **Spectator only**, and a stream's
+  controller that would play as it only watches: from its card, from a device's list, and as the console's user from a
+  game or the plain "PS5 Screen", where the host bound it beside that controller before. The console names the profile,
+  and a press joins once that controller is off, without restarting the stream; a device's keyboard and mouse wait the
+  same way. Where the list can't be read, everything goes as before. `sunshine.log` and the diagnostic report say
+  `controller_table=ready`, `unsupported` or `down` at the host's start, a controller's log line how long reading the
+  list took, and `SEATS` gives each profile's `controllers=`; the web page's Players tab shows a controller at the
+  console. Read on 13.00 with a virtual controller standing in for a DualSense, and by the contributor on 10.20 on a PS5
+  Pro with DualSense controllers. Thanks to the contributor of PR 70 for the probe.
 - **Moonlight shows a running app only on the device that streams it**, and a game left running after its stream
   (`close_game_on_quit`) only on the device that started it. Every other device sees nothing running, and picking the
   game another device streams, or "PS5 Screen", joins that stream, as Resume did. With every device seeing what ran,

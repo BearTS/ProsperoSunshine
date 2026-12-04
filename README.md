@@ -245,15 +245,16 @@ Each paired device can be given the console profiles it plays as. Lend the conso
 profile, with their own saves, and nobody at their place can load, overwrite or delete yours. The [web page](#web-page) asks
 right after pairing, and **Devices** changes it later; the app only says that it is set there.
 
-- **Only these profiles:** Moonlight shows a "PS5 Screen" for each of the device's profiles, in place of the one without
-  a profile, next to the games. The stream's first controller plays as the one picked; in a game started from the list,
-  and for every further controller, each joins as the next of its profiles that is free. The console doesn't ask "Who's
-  using this controller?". The host signs the profile in if needed, and the console shows "<profile> joined the party".
-  A profile isn't free while another controller of the host plays as it, of any device, or while someone signed it in
-  on the console, as a controller in the room may play as it: sign it out there first. Its "PS5 Screen" then carries a
-  red **Spectator only** badge, and a stream started from it only watches: the console says so, and the player leaves
-  the stream and picks another profile. A controller beyond the device's profiles doesn't join, and the console says
-  why. Should none of its profiles be on the console any more, the device gets the plain "PS5 Screen" back.
+- **Only these profiles:** Moonlight shows a "PS5 Screen" for each of the device's profiles, in place of the one
+  without a profile, next to the games. The stream's first controller plays as the one picked; in a game started from
+  the list, and for every further controller, each joins as the next of its profiles that is free. The console doesn't
+  ask "Who's using this controller?". The host signs the profile in if needed, and the console shows "<profile> joined
+  the party". A profile isn't free while another controller of the host plays as it, of any device, or while a
+  controller at the console is on it (see "A controller at the console" below). Its "PS5 Screen" then carries a red
+  **Spectator only** badge, and a stream started from it only watches: the console says so, and the player leaves the
+  stream and picks another profile, or, for a controller at the console, turns that one off and presses a button. A
+  controller beyond the device's profiles doesn't join, and the console says why. Should none of its profiles be on the
+  console any more, the device gets the plain "PS5 Screen" back.
   - With a controller, the device's keyboard and mouse are its own, in the profile that controller plays as: they type
     into text fields as that profile, and the console doesn't ask who uses them.
   - Without one, they play as a controller of their own ([Keyboard and mouse as a controller](#keyboard-and-mouse-as-a-controller)).
@@ -263,22 +264,41 @@ right after pairing, and **Devices** changes it later; the app only says that it
   shows "<device> joined as a spectator", and its controllers, keyboard and mouse don't join. Give it a profile while it
   streams and the console tells it at once; its next press joins as it, without reconnecting.
 - **Can choose freely** (marked Risky): any profile can be picked, yours too. Moonlight's list keeps the games and the
-  plain "PS5 Screen", and adds a "PS5 Screen" per profile of the console, so such a device sees every profile's name
-  and picture, and which are in use, before it streams. From a profile's "PS5 Screen" it plays as that profile, the same
-  way as above, and a profile in use carries **Spectator only**. From a game or the plain "PS5 Screen" its first
-  controller plays as the console's user, as before, when the device is the host ([Only the host has PS and
-  Create](#streaming)). The console's user is the one profile signed in on the console; with none signed in, the
-  console's first profile, which the host signs in. While more than one is signed in (the console asked then), it isn't
-  clear which, and the controller only watches: pick that profile's "PS5 Screen". A profile another device played as
+  plain "PS5 Screen", and adds a "PS5 Screen" per profile of the console, so such a device sees every profile's name and
+  picture, and which are in use, before it streams. From a profile's "PS5 Screen" it plays as that profile, the same way
+  as above, and a profile in use carries **Spectator only**. From a game or the plain "PS5 Screen" its first controller
+  plays as the console's user, as before, when the device is the host ([Only the host has PS and Create](#streaming)).
+  The console's user is the one profile signed in on the console; with none signed in, the console's first profile,
+  which the host signs in. While more than one is signed in (the console asked then), it isn't clear which, and the
+  controller only watches: pick that profile's "PS5 Screen". While a controller at the console is on the console's user,
+  the stream's controller only watches too (see "A controller at the console" below). A profile another device played as
   stays that device's until the host signs it out (45 seconds after it left), and isn't anyone else's console's user
-  meanwhile. Nobody gets the console's question: a further controller of such a device, and one of another
-  such device while the console's user is taken, only watch, and the console tells the player to pick a profile's "PS5
-  Screen" in Moonlight or to have the device given its profiles on the web page. There is no profile to switch to: to play
-  as another, leave the stream and pick it. Choosing this asks whether you trust the device, and saving it marks the
-  device **Trusted**; a no goes back to **Only these profiles** with what was ticked. Devices paired before profiles, and
-  those not set yet, work like this too. Overview warns about the ones you haven't trusted; **Don't show again** stops it
-  for those devices, and Devices still marks them Risky. Tap a device's badge in **Devices** for why it is risky and **I
+  meanwhile. Nobody gets the console's question: a further controller of such a device, and one of another such device
+  while the console's user is taken, only watch, and the console tells the player to pick a profile's "PS5 Screen" in
+  Moonlight or to have the device given its profiles on the web page. There is no profile to switch to: to play as
+  another, leave the stream and pick it. Choosing this asks whether you trust the device, and saving it marks the device
+  **Trusted**; a no goes back to **Only these profiles** with what was ticked. Devices paired before profiles, and those
+  not set yet, work like this too. Overview warns about the ones you haven't trusted; **Don't show again** stops it for
+  those devices, and Devices still marks them Risky. Tap a device's badge in **Devices** for why it is risky and **I
   trust this device**: it then shows **Trusted**, the notice leaves it out, and its badge has **Stop trusting**.
+
+**A controller at the console:** a profile with a controller at the console on it (a DualSense in the room, or any other
+controller the console lists on it, the test tools' too) is in use for every device: its "PS5 Screen" says **Spectator
+only**, and a stream's controller that would play as it only watches, from its card, from a device's list, or as the
+console's user from a game or the plain "PS5 Screen". The console names the profile and says what to do: turn that
+controller off and press a button, and the stream's controller joins as the profile without restarting the stream; or
+pick another profile's "PS5 Screen". The device's keyboard and mouse wait the same way.
+
+A profile someone signed in at the console without a controller on it is free: its card plays, and so does a device's
+list or the console's user. The host doesn't sign it in (it already is), and it never signs it out: after the stream the
+profile, and the game it was in, are as before. One person with one profile can stream it from away that way.
+
+The host reads this from the console's list of controllers and their profiles, leaving its own stream controllers out (it
+knows which device plays on those). Where that list can't be read (`sunshine.log` says `controller_table=unsupported` or
+`down` at the host's start), everything goes as before: a profile someone signed in on the console counts as in use for a
+card and a device's list, as a controller in the room may play as it (sign it out there first), and the console's user
+is joined beside whoever is on it. The list was read on 13.00 with a virtual controller standing in for a DualSense, and
+by a contributor on 10.20 on a PS5 Pro with DualSense controllers.
 
 A renamed profile gets a new "PS5 Screen" in Moonlight. After a new profile picture, Moonlight may keep showing the old one
 until it fetches the app pictures anew.
