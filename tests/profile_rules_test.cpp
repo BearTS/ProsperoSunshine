@@ -424,7 +424,8 @@ int main() {
         assert(other.known() && other.others.size() == 1);
         assert(controller_at_console(other, user1, own) == Answer::unknown &&
                controller_at_console(other, user2, own) == Answer::no);
-        assert(table_unknown_why(other, user1, own) == "other device type 3 on it" && table_unknown_why(other, user2, own).empty());
+        assert(table_unknown_why(other, user1, own) == "other device type 3 0x3000000001234 on it" &&
+               table_unknown_why(other, user2, own).empty());
         // ... unless it is the host's own (a device's keyboard, seated by its typed bus id).
         const std::vector<uint64_t> own_kbd{0x1e030c, 0x0003000000001234};
         assert(controller_at_console(other, user1, own_kbd) == Answer::no);

@@ -288,16 +288,21 @@ DualSense on 13.00) is in use for every device: its "PS5 Screen" says **Spectato
 would play as it only watches, from its card, from a device's list, or as the console's user from a game or the plain
 "PS5 Screen". The console names the profile and says what to do: turn that controller off and press a button, and the
 stream's controller joins as the profile without restarting the stream; or pick another profile's "PS5 Screen". The
-device's keyboard and mouse wait the same way; once they are on the console they stay for the rest of the stream, as its
-controllers do. Anything else at the console on a profile (a device the console lists with another kind than a
-controller, which another kind of controller may be) keeps the rule from before the list for that profile (below).
+device's keyboard and mouse wait the same way; once they are on the console they stay for the rest of the stream, unless
+another device's controller joins that profile. Anything else at the console on a profile (a device the console lists
+with another kind than a controller, which another kind of controller may be) keeps the rule from before the list for
+that profile (below).
 
 A profile someone signed in at the console without a controller on it is free: its card plays, and so does a device's
 list or the console's user. The host doesn't sign it in (it already is), and it never signs it out: after the stream the
 profile, and the game it was in, are as before. One person with one profile can stream it from away that way.
 
-The host reads this from the console's list of controllers and their profiles, leaving its own stream controllers,
-keyboards and mice out (it knows which device plays on those). Where that list can't be read, everything goes as before:
+The host reads this from the console's list of controllers and their profiles, leaving its own stream controllers out
+(it knows which device plays on those), and its keyboards and mice too (not measured yet: should a controller's line say
+`table unknown (other device type ...)` while only the host's own devices are on that profile, it is them, and the rule
+from before applies to it). The list holds 16 devices, about half of them the console's own, so with several devices
+streaming at once it can be full, and then the rule from before applies as well. Where that list can't be read,
+everything goes as before:
 a profile someone signed in on the console counts as in use for a card and a device's list, as a controller in the room
 may play as it (sign it out there first), and the console's user is joined beside whoever is on it. `sunshine.log` says
 so at the host's start (`controller_table=unsupported`, `retrying` or `down`, and again if that changes later), and a

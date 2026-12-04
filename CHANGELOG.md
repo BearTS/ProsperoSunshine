@@ -54,8 +54,9 @@ than the one for Windows.
   controller that would play as it only watches: from its card, from a device's list, and as the console's user from a
   game or the plain "PS5 Screen", where the host bound it beside that controller before. The console names the profile,
   and a press joins once that controller is off, without restarting the stream; a device's keyboard and mouse wait the
-  same way, and once on the console stay for the stream. Where the list can't be read, or another kind of device the
-  console lists is on a profile, everything goes as before for it. `sunshine.log` and the diagnostic report say
+  same way, and once on the console stay for the stream unless another device's controller joins that profile. Where
+  the list can't be read or is full, or another kind of device the console lists is on a profile, everything goes as
+  before for it. `sunshine.log` and the diagnostic report say
   `controller_table=ready`, `unsupported`, `retrying` or `down` at the host's start, a controller's log line how long
   reading the list took, and `SEATS` gives each profile's `controllers=`; the web page's Players tab shows a controller
   at the console. Read on 13.00 with a virtual controller standing in for a DualSense, and by the contributor on 10.20 on a PS5

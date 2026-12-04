@@ -339,7 +339,9 @@ int ps_controller_table(ps_bus_controller *entries, int max, ps_bus_device *all,
     if (!setup()) return PS_CONTROLLER_TABLE_DOWN;
     pthread_mutex_lock(&setup_lock);
     // A copy of its code that failed is tried again here, not in setup(): the caller holds no device between its add and
-    // its bind (input_ps5_internal.hpp, seat_mutex).
+    // its bind (input_ps5_internal.hpp, seat_mutex). An owner query or rebind of the input thread (keep_owner, under
+    // input.mutex only) may still run meanwhile with the borrowed authid; at most 4 retries a process, only after a copy
+    // failed, and the credentials are put back as for the first copy.
     if (table_state == PS_CONTROLLER_TABLE_RETRYING && now_ms() - table_tried_ms >= 1000) check_table();
     const mbus_table_fn table = mbus_table;
     const mbus_info_fn info_of = mbus_info;

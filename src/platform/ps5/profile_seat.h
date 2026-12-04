@@ -50,7 +50,8 @@ int ps_profile_owner(uint64_t device, uint32_t *user);
 // DualSense, each of the host's pads (their ids are ps_pad_device_id) and the tools' RemoteEye pad, each with its profile,
 // and dropped a controller that turned off or was removed while its profile stayed signed in.
 #define PS_CONTROLLER_TABLE_SIZE 16
-// The table is off: libSceMbus isn't up (yet), or its call isn't the one checked for (its code didn't match, once at setup).
+// The table is off: libSceMbus isn't up (yet), or its call isn't the one checked for (its code didn't match at setup, or
+// couldn't be copied for the check 5 times; ps_controller_table_why says which).
 #define PS_CONTROLLER_TABLE_DOWN (-1)
 #define PS_CONTROLLER_TABLE_UNSUPPORTED (-2)
 // Its code couldn't be copied for the check (mdbg_copyout failed): tried again at most once a second, 5 times in all.
@@ -68,7 +69,8 @@ typedef struct {
     uint32_t type;
     uint32_t owner;
 } ps_bus_device;
-// 1: the table can be read. 0: it can't on this firmware (unsupported), for the rest of the process.
+// 1: the table can be read. 0: it can't (unsupported: its code didn't match, or 5 copies of it failed), for the rest of
+// the process.
 // PS_CONTROLLER_TABLE_RETRYING: its code couldn't be copied yet (ps_controller_table_why). -1: libSceMbus isn't up yet
 // (down), tried again as for ps_profile_bind_ready.
 int ps_controller_table_ready(void);

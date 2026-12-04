@@ -251,7 +251,7 @@ at_console_t at_console(const input_raw_t &input) {
 }
 
 // The table's part of a pad's log line: how long its read took, and, when it can't be gone by for the profile the line is
-// about (user; 0 for none in particular), why: "table unknown (other device type 3 on it), 1.2 ms".
+// about (user; 0 for none in particular), why: "table unknown (other device type 3 0x3000000012345 on it), 1.2 ms".
 std::string table_note(const at_console_t &console, uint32_t user) {
     const std::string took = std::to_string(console.us / 1000) + '.' + std::to_string(console.us % 1000 / 100) + " ms";
     const auto why = prospero::table_unknown_why(console.table, user, console.own);

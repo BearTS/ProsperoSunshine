@@ -203,14 +203,20 @@ inline Answer controller_at_console(const ControllerTable &table, uint32_t user,
 }
 
 // Why the table can't be gone by for the profile, for the log ("" when it can): the controllers' read, the read of every
-// device, or another kind of device on it ("other device type 3 on it").
+// device, or another kind of device on it ("other device type 3 0x3000000012345 on it").
 inline std::string table_unknown_why(const ControllerTable &table, uint32_t user, const std::vector<uint64_t> &own) {
     if (!table.known()) return table_gap_name(table.gap);
     if (!user || controllers_at_console(table, user, own) >= 0) return {};
     if (table.others_gap != TableGap::none) return std::string("other devices ") + table_gap_name(table.others_gap);
     for (const auto &other : table.others)
-        if (other.owner == user && std::find(own.begin(), own.end(), other.device) == own.end())
-            return "other device type " + std::to_string(other.type) + " on it";
+        if (other.owner == user && std::find(own.begin(), own.end(), other.device) == own.end()) {
+            // The id, so a round can tell whether it was one of the host's own keyboards or mice in a form own_bus_ids
+            // doesn't list (not measured).
+            static constexpr char digits[] = "0123456789abcdef";
+            std::string id;
+            for (uint64_t rest = other.device; rest || id.empty(); rest >>= 4) id.insert(id.begin(), digits[rest & 0xf]);
+            return "other device type " + std::to_string(other.type) + " 0x" + id + " on it";
+        }
     return {};
 }
 
@@ -306,7 +312,7 @@ inline JoinPlan join_plan(const std::optional<ProfileSet> &set, uint32_t picked,
 }
 
 // What a controller of a plan's kind does with a profile join_block answered for (add_pad; a device's own keyboard and
-// mouse the same, padless_kbm_outcome).
+// mouse the same, padless_kbm_joins).
 //   join    it plays as it, signed in first if it isn't
 //   watch   a card or the console's user with a controller at the console on it: the controller only watches, and a
 //           press tries again (at most once a second), so it joins once that controller is off
