@@ -26,8 +26,10 @@ int sceSystemServiceLaunchApp(const char *, char **, launch_context *);
 int sceLncUtilGetAppIdOfRunningBigApp(void);
 int sceLncUtilGetAppTitleId(uint32_t, char *);
 int sceSystemServiceKillApp(int app_id, int how, int reason, int core_dump);
-int sceKernelOpenEventFlag(int *, const char *);
-int sceKernelPollEventFlag(int, uint64_t, uint32_t, uint64_t *);
+// An event flag's handle is pointer-sized (SceKernelEventFlag). Opened into an int, it took 8 bytes from a 4-byte static
+// and zeroed the next variable in .data (a test build's controller table state, 2026-12-04; 0.7.0 had padding there).
+int sceKernelOpenEventFlag(uint64_t *, const char *);
+int sceKernelPollEventFlag(uint64_t, uint64_t, uint32_t, uint64_t *);
 
 // sceKernelGetAppInfo's record, 0x60 bytes: the app id first and the title id at offset 16, as ps5upload's app_info.h
 // measured. The title id field isn't always terminated.
@@ -51,15 +53,17 @@ static int title_has_focus(int app)
 {
     // Opened once and kept: the flag belongs to the system and outlives the host.
     static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-    static int focus_flag = -1, tried = 0;
+    static uint64_t focus_flag;
+    static int tried = 0, opened = 0;
     pthread_mutex_lock(&mutex);
     if (!tried) {
         tried = 1;
-        if (sceKernelOpenEventFlag(&focus_flag, "SceShellCoreUtilAppFocus") != 0) focus_flag = -1;
+        opened = sceKernelOpenEventFlag(&focus_flag, "SceShellCoreUtilAppFocus") == 0;
     }
-    const int flag = focus_flag;
+    const uint64_t flag = focus_flag;
+    const int ok = opened;
     pthread_mutex_unlock(&mutex);
-    if (flag < 0) return -1;
+    if (!ok) return -1;
     // Any bit, as a poll: the pattern comes back whether or not one matched.
     uint64_t focused = 0;
     sceKernelPollEventFlag(flag, ~(uint64_t)0, 0x02 /* SCE_KERNEL_EVF_WAITMODE_OR */, &focused);
