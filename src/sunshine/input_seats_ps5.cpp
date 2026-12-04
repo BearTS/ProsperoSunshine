@@ -141,60 +141,98 @@ prospero::Answer unseated_pad_plays_as(const input_raw_t &input, uint32_t user, 
     return answer;
 }
 
-// How long the host counts a pad it removed as its own in the console's controller table: the table may list it for a
-// moment after (not measured), and the cards' read of it may be a second old (cached_controller_table).
+// How long the host counts a pad, keyboard or mouse it removed as its own in the console's controller table: the table
+// may list it for a moment after (not measured), and the cards' read of it may be a second old (cached_controller_table).
 constexpr uint32_t removed_pads_ms = 2000;
 
-// The console's controller table, read once (profile_seat.h, prospero::controller_table); us: how long that took.
+// controller_table= in sunshine.log and host_diag.log: at the start (input()), and again whenever its state changed since
+// (libSceMbus came up after a down start; a copy of the call's code that failed was tried again, ready or off for good).
+void tell_controller_table(bool start) {
+    const int state = ps_controller_table_ready();
+    const int told = controller_table_told.exchange(state);
+    if (!start && told == state) return;
+    char why[64] = {};
+    ps_controller_table_why(why, sizeof why);
+    const std::string_view name = state > 0                               ? "ready"sv
+                                  : state == 0                            ? "unsupported"sv
+                                  : state == PS_CONTROLLER_TABLE_RETRYING ? "retrying"sv
+                                                                          : "down"sv;
+    const std::string reason = why[0] ? " ("s + why + ')' : std::string();
+    BOOST_LOG(info)
+        << "PS5 input: controller_table="sv << name << reason << (start ? ": "sv : ", since the start: "sv)
+        << (state > 0    ? "a profile counts as in use while a controller at the console is on it"sv
+            : state == 0 ? "it is off for this run; a profile signed in by someone else counts as in use"sv
+            : state == PS_CONTROLLER_TABLE_RETRYING
+                ? "its call couldn't be checked yet, it is tried again; until then a profile signed in by someone else counts as in use"sv
+                : "libSceMbus isn't up yet; until it is, a profile signed in by someone else counts as in use"sv);
+    ps_diag_log("ProsperoSunshine: host controller_table=%.*s%s\n", static_cast<int>(name.size()), name.data(), reason.c_str());
+}
+
+// The console's controller table, read once (profile_seat.h, prospero::controller_table): the controllers, then every
+// device; us: how long both took.
 prospero::ControllerTable read_controller_table(long long &us) {
     ps_bus_controller found[PS_CONTROLLER_TABLE_SIZE];
-    int count = 0;
+    ps_bus_device all[PS_CONTROLLER_TABLE_SIZE];
+    int count = 0, all_count = 0;
     {
         std::lock_guard seating(seat_mutex);  // not between a device's add and its bind
         const auto start = std::chrono::steady_clock::now();
-        count = ps_controller_table(found, PS_CONTROLLER_TABLE_SIZE);
+        count = ps_controller_table(found, PS_CONTROLLER_TABLE_SIZE, all, PS_CONTROLLER_TABLE_SIZE, &all_count);
         us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
     }
-    // The start said down, and libSceMbus came up since: said once, in sunshine.log and host_diag.log.
-    if (controller_table_told.load() < 0) {
-        const int state = ps_controller_table_ready();
-        if (state >= 0 && controller_table_told.exchange(state) < 0) {
-            BOOST_LOG(info) << "PS5 input: controller_table="sv << (state ? "ready"sv : "unsupported"sv)
-                            << ", libSceMbus came up after the start"sv;
-            ps_diag_log("ProsperoSunshine: host controller_table=%s\n", state ? "ready" : "unsupported");
-        }
-    }
-    std::vector<prospero::TableEntry> entries;
+    tell_controller_table(false);
+    std::vector<prospero::TableEntry> entries, devices;
     for (int i = 0; i < std::clamp(count, 0, PS_CONTROLLER_TABLE_SIZE); ++i)
         entries.push_back({found[i].device, found[i].type, found[i].owner, found[i].owner_now, found[i].owner_rc});
-    return prospero::controller_table(count, entries);
+    for (int i = 0; i < std::clamp(all_count, 0, PS_CONTROLLER_TABLE_SIZE); ++i)
+        devices.push_back({all[i].device, all[i].type, all[i].owner, all[i].owner, 0});
+    auto table = prospero::controller_table(count, entries, all_count, devices);
+    // How close the read of every device comes to the 16 it holds (full makes every profile unknown): at most once a
+    // minute.
+    static std::atomic<std::chrono::steady_clock::rep> records_told{0};
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    auto last = records_told.load();
+    if (all_count >= 0 && (last == 0 || now - std::chrono::steady_clock::duration(last) >= 60s) &&
+        records_told.compare_exchange_strong(last, now.count()))
+        BOOST_LOG(info) << "PS5 input: the console's device table had "sv << all_count << " records of "sv
+                        << PS_CONTROLLER_TABLE_SIZE << ", "sv << std::max(count, 0) << " of them controllers, "sv
+                        << table.others.size() << " others on a profile"sv;
+    return table;
 }
 
-// The bus ids of the host's own controllers, of every device: its pads, those it removed lately, and its devices' own
-// keyboards and mice. Who plays on those the host knows itself (seat_taken, unseated_pad_plays_as). Caller holds
-// input.mutex.
-std::vector<uint64_t> own_bus_ids(const input_raw_t &input) {
-    std::vector<uint64_t> own;
+// The host's pads, keyboards and mice on the bus, of every device (prospero::own_bus_ids), without those it removed
+// lately (removed_devices). Caller holds input.mutex.
+prospero::OwnDevices own_devices(const input_raw_t &input) {
+    prospero::OwnDevices own;
     for (int m = 0; m < MAX_GAMEPADS; ++m)
-        if (input.pads[m]) own.push_back(ps_pad_device_id(input.pads[m]));
-    uint32_t removed[16];
-    const int count = ps_pad_recently_removed(removed, 16, removed_pads_ms);
-    own.insert(own.end(), removed, removed + std::clamp(count, 0, 16));
-    for (const auto &kbm : input.own) {
-        if (kbm->keyboard_bus) own.push_back(kbm->keyboard_bus);
-        if (kbm->mouse_bus) own.push_back(kbm->mouse_bus);
-    }
+        if (input.pads[m]) own.pads.push_back(ps_pad_device_id(input.pads[m]));
+    const auto add = [&](const kbm_t &kbm) {
+        if (kbm.keyboard) own.keyboards.push_back(ps_keyboard_device_id(kbm.keyboard));
+        if (kbm.mouse) own.mice.push_back(ps_mouse_device_id(kbm.mouse));
+        own.buses.push_back(kbm.keyboard_bus);
+        own.buses.push_back(kbm.mouse_bus);
+    };
+    add(input.shared);
+    for (const auto &kbm : input.own) add(*kbm);
     return own;
 }
 
+// The handles of the pads, keyboards and mice the host removed within removed_pads_ms, and of those whose removal
+// failed (pad.h). No lock.
+std::vector<uint32_t> removed_devices() {
+    uint32_t removed[32];
+    const int count = ps_removed_devices(removed, 32, removed_pads_ms);
+    return {removed, removed + std::clamp(count, 0, 32)};
+}
+
 // The console's controller table for one decision about a pad or a device's keyboard and mouse, with the host's own
-// controllers to leave out: read under input.mutex, so none of those comes or goes meanwhile, and before a pad is added,
+// devices to leave out: read under input.mutex, so none of those comes or goes meanwhile, and before a pad is added,
 // never between its add and its bind (prospero::seat_in_time). A controller at the console that comes after the read
 // isn't seen: the pad joins beside it, as with a card drawn as free before.
 struct at_console_t {
     prospero::ControllerTable table;
     std::vector<uint64_t> own;
-    long long us = -1;  // how long the read took; -1 when it wasn't read
+    long long us = 0;  // how long the read took
     prospero::Answer on(uint32_t user) const { return prospero::controller_at_console(table, user, own); }
 };
 
@@ -202,16 +240,19 @@ struct at_console_t {
 at_console_t at_console(const input_raw_t &input) {
     at_console_t console;
     console.table = read_controller_table(console.us);
-    console.own = own_bus_ids(input);
+    auto devices = own_devices(input);
+    devices.removed = removed_devices();
+    console.own = prospero::own_bus_ids(devices);
     return console;
 }
 
-// The table's part of a pad's log line: how long its read took, and why it can't be gone by when it can't.
-std::string table_note(const at_console_t &console) {
-    if (console.us < 0) return "table not read";
+// The table's part of a pad's log line: how long its read took, and, when it can't be gone by for the profile the line is
+// about (user; 0 for none in particular), why: "table unknown (other device type 3 on it), 1.2 ms".
+std::string table_note(const at_console_t &console, uint32_t user) {
     const std::string took = std::to_string(console.us / 1000) + '.' + std::to_string(console.us % 1000 / 100) + " ms";
-    if (console.table.known()) return "table " + took;
-    return "table unknown (" + std::string(prospero::table_gap_name(console.table.gap)) + "), " + took;
+    const auto why = prospero::table_unknown_why(console.table, user, console.own);
+    if (why.empty()) return "table " + took;
+    return "table unknown (" + why + "), " + took;
 }
 
 // What the host knows of a profile for pad nr of the device with this certificate (prospero::join_block decides). Asks
@@ -352,9 +393,10 @@ static void greet_spectator(const std::string &cert, uint32_t picked) {
 // console's four sessions: sign_out_grace after its last pad left, so that a Moonlight client that reconnects finds it as
 // it was (sign_out_due). Caller holds input.mutex.
 void release_profile(input_raw_t &input, uint32_t user) {
-    if (!user || !input.host_profiles.signed_in_by_host(user)) return;
+    bool seated = false;
     for (int m = 0; m < MAX_GAMEPADS; ++m)
-        if (input.pads[m] && input.seat[m] == user) return;
+        if (input.pads[m] && input.seat[m] == user) seated = true;
+    if (!prospero::starts_grace(input.host_profiles, user, seated)) return;
     const auto at = std::chrono::steady_clock::now() + prospero::sign_out_grace;
     auto &pending = input.sign_out_at;
     const auto it = std::find_if(pending.begin(), pending.end(), [&](const auto &p) { return p.user == user; });
@@ -372,16 +414,19 @@ void release_profile(input_raw_t &input, uint32_t user) {
 // (process_ps5.cpp, seen on 10.20). Not by /mnt/sandbox either: a title's folder there can keep its contents after the
 // title closed (seen on 10.20 after Quit, 2026-11-10), and the profile would then stay signed in for good. Forgets the
 // title once it is closed. Caller holds input.mutex.
+static prospero::Answer title_open(const std::string &title) {
+    char running[16];
+    if (ps_title_running(running) > 0 && title == running) return prospero::Answer::yes;
+    const int open = ps_title_open(title.c_str());
+    return open < 0 ? prospero::Answer::unknown : open ? prospero::Answer::yes : prospero::Answer::no;
+}
+
 prospero::Answer launched_open(input_raw_t &input, uint32_t user, bool forget) {
     const auto it = std::find_if(input.launched.begin(), input.launched.end(), [&](const auto &l) { return l.first == user; });
     if (it == input.launched.end()) return prospero::Answer::no;
-    char running[16];
-    if (ps_title_running(running) > 0 && it->second == running) return prospero::Answer::yes;
-    const int open = ps_title_open(it->second.c_str());
-    if (open < 0) return prospero::Answer::unknown;
-    if (open) return prospero::Answer::yes;
-    if (forget) input.launched.erase(it);
-    return prospero::Answer::no;
+    const auto open = title_open(it->second);
+    if (open == prospero::Answer::no && forget) input.launched.erase(it);
+    return open;
 }
 
 // The kept profiles (prospero::HostProfiles) that are no longer signed in, someone signed them out on the console, are
@@ -523,11 +568,13 @@ uint32_t padless_kbm_seat(input_raw_t &input, const std::string &cert, uint32_t 
     for (int m = 0; card && m < MAX_GAMEPADS; ++m)
         if (input.card_in_use[m] && input.owner[m] == cert && input.picked[m] == picked) return 0;
     // A controller at the console on it keeps them out as it keeps out a controller (at_console), looked at again at
-    // their next use a second later (kbm_for_input).
-    const auto use = profile_use(input, -1, user, cert, at_console(input), true);
-    auto block = prospero::join_block(use, card);
-    if (!card && block == prospero::JoinBlock::signed_in_elsewhere) block = prospero::JoinBlock::none;
-    if (block != prospero::JoinBlock::none) return 0;
+    // their next use a second later (kbm_for_input). Once one of them sits in it, they stay while the stream goes on, as
+    // its controllers do (prospero::padless_kbm_joins): the table isn't read for them then.
+    const bool sits = std::any_of(input.own.begin(), input.own.end(), [&](const auto &kbm) {
+        return kbm->owner == cert && kbm->user == user && (kbm->keyboard || kbm->mouse);
+    });
+    const auto use = profile_use(input, -1, user, cert, sits ? at_console_t{} : at_console(input), true);
+    if (!prospero::padless_kbm_joins(kind, prospero::join_block(use, card), sits)) return 0;
     sign_in = use.signed_in == prospero::Answer::no;
     return user;
 }
@@ -664,8 +711,9 @@ uint32_t sign_in_for_launch(const std::string &cert, const std::string &title) {
     const auto console = at_console(input);
     for (const uint32_t candidate : prospero::join_order(*set, seats().get(device.uuid, 0))) {
         const auto use = profile_use(input, -1, candidate, cert, console);
-        if (prospero::join_block(use) != prospero::JoinBlock::none) continue;
-        if (use.signed_in == prospero::Answer::no) {
+        switch (prospero::launch_profile(use)) {
+        case prospero::LaunchProfile::skip: continue;
+        case prospero::LaunchProfile::sign_in: {
             const int rc = ps_profile_sign_in(candidate);
             note_credential_restore();
             if (rc) {
@@ -674,26 +722,33 @@ uint32_t sign_in_for_launch(const std::string &cert, const std::string &title) {
             }
             input.host_profiles.add(candidate, cert);
             BOOST_LOG(info) << "PS5 input: nobody was in front, so a profile of the device starting a game was signed in first"sv;
-        } else if (!input.host_profiles.knows(candidate)) {
-            // Signed in at the console, with no controller on it there (the console's controller table): the game starts
-            // for it, and it stays the console's. The host never signs it out (prospero::HostProfiles knows only those it
-            // signed in), so it has no grace either.
+            break;
+        }
+        case prospero::LaunchProfile::join_as_is:
+            // Signed in at the console, with no controller on it there (the console's controller table): the game
+            // starts for it, and it stays the console's. The host never signs it out (prospero::HostProfiles knows only
+            // those it signed in), so it has no grace either. Its entry in launched goes once a pad's welcome look in
+            // it is done, or once the game was open and closed again (close_welcome).
             std::erase_if(input.launched, [&](const auto &l) { return l.first == candidate; });
             input.launched.emplace_back(candidate, title);
+            std::erase(input.launched_seen_open, candidate);
             BOOST_LOG(info) << "PS5 input: nobody was in front; a profile of the device starting a game, signed in at the console "
                                "without a controller on it, gets it ("sv
-                            << table_note(console) << ')';
+                            << table_note(console, candidate) << ')';
             return candidate;
-        } else {
-            // Signed in by the host, or kept: the game makes it the host's again at once, as one signed in for it, so its
-            // grace below applies even if no controller of the device ever sits in it.
+        case prospero::LaunchProfile::adopt:
+            // Signed in by the host, or kept: the game makes it the host's again at once, as one signed in for it, so
+            // its grace below applies even if no controller of the device ever sits in it.
             input.host_profiles.add(candidate, cert);
-            BOOST_LOG(info) << "PS5 input: nobody was in front; a profile of the device starting a game, signed in by the host, gets it"sv;
+            BOOST_LOG(info)
+                << "PS5 input: nobody was in front; a profile of the device starting a game, signed in by the host, gets it"sv;
+            break;
         }
         // No pad sits in it yet: its grace starts now, and the device's first pad takes it (sign_out_due).
         const auto at = std::chrono::steady_clock::now() + prospero::sign_out_grace;
         std::erase_if(input.launched, [&](const auto &l) { return l.first == candidate; });
         input.launched.emplace_back(candidate, title);
+        std::erase(input.launched_seen_open, candidate);
         std::erase_if(input.sign_out_at, [&](const auto &p) { return p.user == candidate; });
         input.sign_out_at.push_back({candidate, at, false});
         BOOST_LOG(info) << "PS5 input: the game starts for that profile; it is signed out in "sv << prospero::sign_out_grace.count()
@@ -719,9 +774,24 @@ void close_welcome(input_raw_t &input) {
     input.welcome_check = now + 250ms;
     // A game started for a profile someone signed in at the console (sign_in_for_launch) is looked at for the welcome
     // screen like any other, and then forgotten: sign_out_due, which forgets the others, never looks at such a profile.
+    // Also when no pad of the device ever sits in it (the stream never comes, the pad only watches): once the game was
+    // seen open and is closed again, looked at once a second. Not before it was seen open: it isn't yet, right after the
+    // start.
+    const bool look = now - input.launched_checked >= 1s;
+    if (look) input.launched_checked = now;
     std::erase_if(input.launched, [&](const auto &l) {
         if (input.host_profiles.knows(l.first)) return false;
-        return std::any_of(input.welcome.begin(), input.welcome.end(), [&](const auto &w) { return w.seat == l.first && w.done; });
+        if (std::any_of(input.welcome.begin(), input.welcome.end(), [&](const auto &w) { return w.seat == l.first && w.done; }))
+            return true;
+        if (!look) return false;
+        const auto open = title_open(l.second);
+        const bool seen =
+            std::find(input.launched_seen_open.begin(), input.launched_seen_open.end(), l.first) != input.launched_seen_open.end();
+        if (open == prospero::Answer::yes && !seen) input.launched_seen_open.push_back(l.first);
+        return seen && open == prospero::Answer::no;
+    });
+    std::erase_if(input.launched_seen_open, [&](uint32_t user) {
+        return std::none_of(input.launched.begin(), input.launched.end(), [&](const auto &l) { return l.first == user; });
     });
     for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
         auto &welcome = input.welcome[nr];
@@ -886,7 +956,7 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
     // once a second, prospero::tries_open), so it joins once that controller is off. Not for the rest of the stream as
     // in_use: nobody else plays from this host as that profile, and the one at the console may be turned off.
     const auto at_console_watch = [&](uint32_t taken) {
-        tell("a controller at the console is on its profile ("s + table_note(console) + ')',
+        tell("a controller at the console is on its profile ("s + table_note(console, taken) + ')',
              who + " only watches: " + profile_name(taken) +
                  " has a controller at the console. Turn that controller off and press a button, or pick another "
                  "profile's PS5 Screen in Moonlight");
@@ -901,16 +971,18 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
     bool unknown = false;
     for (const uint32_t candidate : order) {
         const auto use = profile_use(input, nr, candidate, cert, console);
-        auto block = prospero::join_block(use, plan.kind == Kind::card);
-        if (plan.kind != Kind::list && block == prospero::JoinBlock::at_console) return at_console_watch(candidate);
-        if (plan.kind == Kind::card && (block == prospero::JoinBlock::held || block == prospero::JoinBlock::signed_in_elsewhere))
-            return in_use(candidate);
-        if (plan.kind == Kind::console_user && block == prospero::JoinBlock::signed_in_elsewhere) block = prospero::JoinBlock::none;
-        if (block == prospero::JoinBlock::unknown) unknown = true;
-        if (block == prospero::JoinBlock::signed_in_elsewhere && !elsewhere) elsewhere = candidate;
-        if (block == prospero::JoinBlock::held && !held) held = candidate;
-        if (block == prospero::JoinBlock::at_console && !taken) taken = candidate;
-        if (block != prospero::JoinBlock::none) continue;
+        const auto block = prospero::join_block(use, plan.kind == Kind::card);
+        switch (prospero::join_outcome(plan.kind, block)) {
+        case prospero::JoinOutcome::watch: return at_console_watch(candidate);
+        case prospero::JoinOutcome::in_use: return in_use(candidate);
+        case prospero::JoinOutcome::join: break;
+        case prospero::JoinOutcome::skip:
+            if (block == prospero::JoinBlock::unknown) unknown = true;
+            if (block == prospero::JoinBlock::signed_in_elsewhere && !elsewhere) elsewhere = candidate;
+            if (block == prospero::JoinBlock::held && !held) held = candidate;
+            if (block == prospero::JoinBlock::at_console && !taken) taken = candidate;
+            continue;
+        }
         if (use.signed_in == prospero::Answer::no) {
             const int rc = ps_profile_sign_in(candidate);
             note_credential_restore();
@@ -926,7 +998,8 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
         break;
     }
     if (!user) {
-        const std::string note = " ("s + table_note(console) + ')';
+        const uint32_t named = full ? full : taken ? taken : elsewhere ? elsewhere : held ? held : 0;
+        const std::string note = " ("s + table_note(console, named) + ')';
         if (full)
             tell("a profile of its device couldn't be signed in"s + note,
                  who + "'s controller can't join: " + profile_name(full) +
@@ -990,7 +1063,8 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
     BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " attached in its device's profile"sv
                     << (host ? " as the host's controller"sv : ""sv)
                     << (plan.kind == Kind::console_user ? ", the console's user"sv : ""sv) << " (added in "sv << add_us
-                    << " us, bound "sv << bind_us << " us later, "sv << waits << " bus waits, "sv << table_note(console) << ')';
+                    << " us, bound "sv << bind_us << " us later, "sv << waits << " bus waits, "sv << table_note(console, user)
+                    << ')';
     // With more profiles to switch to, the notification tells how, so nobody has to have read the web page's help.
     const auto set = profiles_of(device.uuid);
     const bool can_switch = set && set->users.size() > 1;
@@ -1204,7 +1278,8 @@ static prospero::ControllerTable cached_controller_table() {
 // plays too; the user service once for all profiles), and Sunshine for the streams before. A pad that leaves between the
 // copy and the question gets no answer from the bus, or a stale one that the next look corrects. The controller table is
 // read before the lock: a pad of the host's added after it isn't in it, and one removed after it is still the host's for
-// a while (own_bus_ids), so neither counts as a controller at the console.
+// a while (removed_devices, taken after the read also without a stream's input), so neither counts as a controller at the
+// console.
 prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
     using State = prospero::PadFacts::State;
     using Host = prospero::ProfileFacts::Host;
@@ -1225,7 +1300,9 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
     std::vector<std::string> streaming;
     for (const auto &session : rtsp_stream::session_infos()) streaming.push_back(session.client_cert);
     const auto table = cached_controller_table();
-    std::vector<uint64_t> own;  // the host's own controllers, of every device (own_bus_ids)
+    // The host's own devices (prospero::own_bus_ids): those it removed lately also while no stream's input is up.
+    prospero::OwnDevices devices;
+    devices.removed = removed_devices();
     const auto seconds = [](std::chrono::steady_clock::duration time) {
         return std::max<long long>(0, std::chrono::duration_cast<std::chrono::seconds>(time).count());
     };
@@ -1260,12 +1337,15 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
             }
             signed_by_host = input.host_profiles.signed_in;
             kept = input.host_profiles.kept;
-            own = own_bus_ids(input);
+            auto now_on = own_devices(input);
+            now_on.removed = std::move(devices.removed);
+            devices = std::move(now_on);
             // Only one in its grace is held for a device (prospero::HostProfiles::for_other_device), not a kept one.
             for (const uint32_t user : signed_by_host) held_for.emplace_back(user, input.host_profiles.device_of(user));
             for (const auto &entry : input.sign_out_at) pending.push_back({entry.user, seconds(entry.at - now)});
         }
     }
+    const auto own = prospero::own_bus_ids(devices);
     const auto has = [](const std::vector<uint32_t> &list, uint32_t user) { return std::find(list.begin(), list.end(), user) != list.end(); };
     prospero::SeatFacts facts;
     for (slot_t &slot : slots) {

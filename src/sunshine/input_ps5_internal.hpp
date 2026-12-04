@@ -149,6 +149,10 @@ struct input_raw_t {
     // The title the host last started for each profile it signed in (sign_in_for_launch, note_launch): while it is open,
     // the profile isn't signed out (prospero::sign_out).
     std::vector<std::pair<uint32_t, std::string>> launched;
+    // Of those, for a profile someone signed in at the console (sign_in_for_launch, joined as it is): the ones whose game
+    // close_welcome saw open, so that it forgets them once the game is closed; and when it last looked (once a second).
+    std::vector<uint32_t> launched_seen_open;
+    std::chrono::steady_clock::time_point launched_checked{};
     std::vector<std::unique_ptr<kbm_t>> own;  // one per device with its own profiles that used them
     int sessions = 0;
     uint32_t user = 0;
@@ -218,9 +222,10 @@ void settle_bus();
 // table (read_controller_table), on any thread: a read for the cards or SEATS on a web thread never comes between an add
 // and its bind, which has to answer within prospero::seat_in_time. Taken after input.mutex where both are held.
 extern std::mutex seat_mutex;
-// controller_table= as the log last said it: 1 ready, 0 unsupported, -1 down (input() at the start, then
-// read_controller_table once libSceMbus came up later).
+// controller_table= as the log last said it (ps_controller_table_ready): 1 ready, 0 unsupported, -1 down,
+// PS_CONTROLLER_TABLE_RETRYING (tell_controller_table: input() at the start, then read_controller_table when it changed).
 extern std::atomic<int> controller_table_told;
+void tell_controller_table(bool start);
 extern std::mutex live_input_mutex;
 extern input_raw_t *live_input;
 
