@@ -5,6 +5,7 @@
 
 #include "control/seat_list.hpp"
 #include "input/pad_release.hpp"
+#include "input/pass_control.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -23,6 +24,10 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles);
 // those stay on the console as they were, and the call can be made again (input/pad_release.hpp). For a stream nobody
 // plays on, whose controller would otherwise keep its profile.
 prospero::ReleaseCount release_pads(const std::string &cert);
+
+// The web page's Accept, Decline and Take back for passing the controller (input/pass_control.hpp), for the request or turn
+// of the guest device with this certificate. Answers done, or why nothing was done.
+prospero::PassAnswer pass_command(prospero::PassAction action, const std::string &guest_cert);
 
 // A paired device's profiles changed, by its certificate: each of its controllers sitting in a profile the device no
 // longer has leaves it and only watches until a press joins it as one it still has. The stream goes on. `added` are the

@@ -365,6 +365,17 @@ std::string ControlServer::handle_locked(const std::string &line, Caller caller)
                             << count.refused << " the console didn't remove"sv;
         return release_answer(count);
     }
+    if (command == "PASS") {
+        std::string word, uuid;
+        in >> word >> uuid;
+        const auto action = parse_pass_action(word);
+        if (!action || uuid.empty()) return "ERR usage: PASS <ACCEPT|DECLINE|TAKEBACK> <guest uuid>";
+        const std::string cert = nvhttp::get_cert_by_uuid(uuid);
+        if (cert.empty()) return "ERR no such device";
+        // Passing the controller (input/pass_control.hpp): the web page's Accept, Decline and Take back, for the request or
+        // turn of that guest only, so a button drawn for one request doesn't answer the next.
+        return pass_answer_line(*action, platf::pass_command(*action, cert));
+    }
     if (command == "ENDSTREAM") {
         std::string uuid;
         in >> uuid;

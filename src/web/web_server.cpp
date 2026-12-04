@@ -440,7 +440,8 @@ std::map<std::string, json> links_json(const std::vector<std::string> &lines) {
 // SEATS for the Players view: the host's controllers and the console's profiles as records (control/seat_list.hpp).
 json seats_json(const std::vector<std::string> &lines) {
     const Seats seated = seats(lines);
-    return {{"pads", seated.pads}, {"profiles", seated.profiles}};
+    // pass: passing the controller (input/pass_control.hpp), null from a host that doesn't tell.
+    return {{"pads", seated.pads}, {"profiles", seated.profiles}, {"pass", seated.pass ? json(*seated.pass) : json(nullptr)}};
 }
 
 json streams_json(const std::vector<std::string> &lines, const std::map<std::string, json> &links, HealthTracker &tracker) {
@@ -926,6 +927,17 @@ void routes(Server &server, State &state, ControlServer &control, const std::sha
             return value.empty() || value.front() < 0 ? 0 : value.front();
         };
         send_json(response, json{{"ok", true}, {"released", count("released")}, {"refused", count("refused")}, {"message", answer.substr(3)}});
+    });
+    // {"action": "accept" | "decline" | "take_back", "uuid": the guest's}: passing the controller (Players). For that
+    // device's request or turn only, so a button drawn for one request can't answer the next.
+    post("^/api/pass$", [&control](const Response &response, const json &body) {
+        const std::string action = text_field(body, "action"), uuid = text_field(body, "uuid");
+        static const std::map<std::string, std::string> words = {
+            {"accept", "ACCEPT"}, {"decline", "DECLINE"}, {"take_back", "TAKEBACK"}};
+        const auto word_of = words.find(action);
+        if (word_of == words.end() || !word(uuid, 64))
+            return send_error(response, SimpleWeb::StatusCode::client_error_bad_request, "check the action and device");
+        send_answer(response, control.handle("PASS " + word_of->second + " " + uuid, ControlServer::Caller::web));
     });
 
     // Settings: the app's list in the app's groups; the Experimental firmware switches are shown, not changed (save_settings

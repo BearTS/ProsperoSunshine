@@ -684,6 +684,12 @@ function streamPlay(data, s) {
     return { plays: false, waits: true, as, pads,
       why: `Input waits: no game in front, and ${as.map(userName).join(', ')} can't use the console's menus.` };
   }
+  // A guest driving another player's controller (passCard) plays as that player's profile.
+  const pass = data.seats.pass;
+  if (uuid && pass && pass.state === 'guest' && pass.guest === uuid) {
+    const held = padsOf(data).find((p) => p.uuid === pass.holder && p.state === 'on' && p.as !== '-');
+    return { plays: true, as: held ? [held.as] : [], pads, passedBy: nameOf(data, pass.holder) };
+  }
   const device = uuid ? deviceOf(data, uuid) : null;
   const limbo = pads.filter((p) => p.state === 'on').map(padLimbo);
   let why;
@@ -930,7 +936,8 @@ function streamCard(data, s) {
   let playLine = null;
   if (play && play.plays) {
     playLine = el('div', { class: 'play' }, el('strong', { text: 'Plays as' }),
-      ...play.as.map((id) => el('span', { class: 'who' }, avatar(id), el('span', { text: userName(id) }))));
+      ...play.as.map((id) => el('span', { class: 'who' }, avatar(id), el('span', { text: userName(id) }))),
+      play.passedBy ? el('span', { class: 'muted', text: `passed by ${play.passedBy}` }) : null);
   } else if (play && play.waits) {
     playLine = el('div', { class: 'play' }, el('strong', { text: 'Holds' }),
       ...play.as.map((id) => el('span', { class: 'who' }, avatar(id), el('span', { text: userName(id) }))),
@@ -974,6 +981,45 @@ function watchingCard(data, watchers) {
       : el('p', { class: 'muted', text: 'Nobody is only watching.' }));
 }
 
+// Passing the controller (src/input/pass_control.hpp): a device that only watches asked for the controller of the player in
+// front, or drives it now. The holder answers here or on its controller; each button carries the guest's uuid, so one drawn
+// for a request that has ended since answers nothing.
+function passCard(data) {
+  const pass = data.seats && data.seats.pass;
+  if (!pass || (pass.state !== 'pending' && pass.state !== 'guest')) return null;
+  const uuid = pass.guest && pass.guest !== '-' ? pass.guest : '';
+  const guest = nameOf(data, pass.guest), holder = nameOf(data, pass.holder);
+  const button = (act, cls, text, label) => (uuid
+    ? el('button', { type: 'button', class: cls, 'data-act': act, 'data-uuid': uuid, text, 'aria-label': `${label}: ${guest}` }) : null);
+  if (pass.state === 'pending') {
+    const left = num(pass.left);
+    return el('div', { class: 'card pass', 'data-key': 'pass' },
+      el('h2', { text: 'Controller request' }),
+      el('p', {}, el('strong', { text: guest }), ` asks for ${holder}'s controller.`,
+        left != null ? el('span', { class: 'muted nums', text: ` ${left} s left to answer.` }) : null),
+      el('p', { class: 'muted', text: `On the controller: hold Up+Square for 3 s to accept, tap Down+Square to decline.` }),
+      el('div', { class: 'alert-actions' },
+        button('pass-accept', 'primary', 'Accept', 'Pass the controller to'),
+        button('pass-decline', '', 'Decline', 'Decline the request of')));
+  }
+  return el('div', { class: 'card pass', 'data-key': 'pass' },
+    el('h2', { text: 'Controller passed' }),
+    el('p', {}, el('strong', { text: guest }), ` plays for ${holder}.`),
+    el('p', { class: 'muted', text: 'On the controller: tap Up+Square to take it back.' }),
+    el('div', { class: 'alert-actions' }, button('pass-take_back', 'primary', 'Take back', 'Take the controller back from')));
+}
+
+async function passAnswer(action, uuid) {
+  const who = nameOf(lastOverview || {}, uuid);
+  try {
+    await api('/api/pass', { action, uuid });
+    await refreshAfterChange();
+    notice(action === 'accept' ? `${who} has the controller now.`
+      : action === 'decline' ? `${who}'s request was declined.` : `The controller is back from ${who}.`);
+    keepPlayersFocus(uuid);
+  } catch (e) { failed(e); }
+}
+
 function alertsBlock(data, alerts) {
   return el('div', { class: 'alerts', 'data-key': 'alerts', role: 'group', 'aria-label': 'Problems' },
     ...alerts.map((a) => el('div', { class: 'alert', 'data-key': a.key },
@@ -1010,7 +1056,8 @@ function renderPlayersLine(data, alerts) {
     playersLineDrawn = '';
     return;
   }
-  const text = [c.streams ? countsText(c) : null,
+  const asking = data.seats.pass && data.seats.pass.state === 'pending';
+  const text = [c.streams ? countsText(c) : null, asking ? 'a controller request waits' : null,
     alerts.length ? `${alerts.length} problem${alerts.length === 1 ? '' : 's'} with controllers` : null].filter(Boolean).join(' · ');
   box.hidden = false;
   if (text === playersLineDrawn) return;
@@ -1053,6 +1100,7 @@ function renderPlayers(data) {
       data.seats ? null : el('p', { class: 'old-host', text: 'This host doesn\'t report who plays as what yet. A newer ProsperoSunshine '
         + 'shows here which stream\'s controller plays as which profile, and how each connection does.' })),
     alerts.length ? alertsBlock(data, alerts) : null,
+    data.seats ? passCard(data) : null,
     data.seats ? profilesCard(data) : null,
     el('div', { class: 'card', 'data-key': 'streams' },
       el('h2', { text: 'Streams' }),
@@ -1106,6 +1154,7 @@ $('players-body').addEventListener('click', (event) => {
   const uuid = button.dataset.uuid;
   const act = button.dataset.act;
   if (act === 'release') releasePads(uuid);
+  else if (act.startsWith('pass-')) passAnswer(act.slice(5), uuid);
   else if (act === 'end') {
     endStream(streamOf(lastOverview, uuid) || { uuid, name: nameOf(lastOverview, uuid) }).then(() => keepPlayersFocus(uuid));
   }

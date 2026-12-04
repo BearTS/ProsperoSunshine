@@ -349,6 +349,8 @@ seated_t seat_pad(int nr, uint32_t user, ps_pad *&pad) {
 }
 }  // namespace
 
+prospero::Answer controller_at_console_on(const input_raw_t &input, uint32_t user) { return at_console(input).on(user); }
+
 // The profile "the console's user" is for this device now (prospero::console_user): one of the profiles signed in, less
 // those the host holds for another device, or the console's first profile while none is. user 0, with why in choice,
 // when that can't be told without asking. Caller holds input.mutex.
@@ -366,7 +368,19 @@ static void greet_spectator(const std::string &cert, uint32_t picked) {
     const auto set = profiles_of(device.uuid);
     if (!prospero::picks_profile(set)) {
         BOOST_LOG(info) << "PS5 input: a device that may only watch started streaming"sv;
-        ps_notify(((device.name.empty() ? "This device"s : device.name) + " joined as a spectator (no profile to play as)").c_str());
+        // It may still ask for the controller of whoever plays (input/pass_control.hpp): its presses bring no notice, so
+        // it hears how here.
+        std::string hint;
+        {
+            std::lock_guard live(live_input_mutex);
+            if (live_input) {
+                std::lock_guard lock(live_input->mutex);
+                hint = pass_hint_for(*live_input, cert);
+            }
+        }
+        ps_notify(((device.name.empty() ? "This device"s : device.name) + " joined as a spectator (no profile to play as)" +
+                   (hint.empty() ? ""s : ". " + hint))
+                      .c_str());
         return;
     }
     // A device that plays as a profile and streams alone while nobody is in front (prospero::welcome_greeting): until its
@@ -862,10 +876,15 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
     // A pad that doesn't join watches: a press tries again at most once a second, and the console says why at most once
     // every switch_cooldown, not at every try. A device without any profile was told so when its stream started
     // (greet_spectator).
-    const auto tell = [&](std::string_view reason, const std::string &text) {
+    // A press that is part of asking for the controller (Up+Triangle, input/pass_control.hpp) brings no notice, nor uses up
+    // the wait: its player may be asking. A notice that the device only watches says how to ask while it could (may_ask).
+    const auto tell = [&](std::string_view reason, std::string text, bool may_ask = false) {
+        if (prospero::pass::part_of_ask(input.last_state[nr].buttonFlags)) return;
         if (const auto now = std::chrono::steady_clock::now(); now - input.watch_told[nr] >= prospero::switch_cooldown) {
             input.watch_told[nr] = now;
             BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " not added: "sv << reason;
+            if (const std::string hint = may_ask && !text.empty() ? pass_hint_for(input, cert) : std::string(); !hint.empty())
+                text += ". " + hint;
             if (!text.empty()) ps_notify(text.c_str());
         }
     };
@@ -893,7 +912,8 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
                  who +
                      " only watches: another device holds the host's controller. To play, pick a profile's PS5 Screen "
                      "in Moonlight, or give " +
-                     who + " profiles on the web page");
+                     who + " profiles on the web page",
+                 true);
         return pad_open::watching;
     }
     // The console's user: the one profile signed in, or the console's first while none is. With more signed in the
@@ -906,20 +926,22 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
         if (choice == prospero::ConsoleUser::several) {
             tell("more than one profile is signed in on the console, so which one is the console's user isn't clear"sv,
                  who + " only watches: more than one profile is signed in on the console. To play, pick a profile's "
-                       "PS5 Screen in Moonlight");
+                       "PS5 Screen in Moonlight",
+                 true);
             return pad_open::watching;
         }
         // The profile signed in is another device's to come back to for now (its sign_out_grace): its card says so too.
         if (choice == prospero::ConsoleUser::held) {
             tell("the profile signed in on the console is held for another device"sv,
                  who + " only watches: the profile signed in on the console is another device's for now. To play, pick "
-                       "a profile's PS5 Screen in Moonlight");
+                       "a profile's PS5 Screen in Moonlight",
+                 true);
             return pad_open::watching;
         }
         if (!console_user) {
             tell(choice == prospero::ConsoleUser::unknown ? "the console didn't say which profiles are signed in"sv
                                                           : "the console has no user for virtual pads"sv,
-                 who + " only watches. To play, pick a profile's PS5 Screen in Moonlight");
+                 who + " only watches. To play, pick a profile's PS5 Screen in Moonlight", true);
             return pad_open::watching;
         }
     }
@@ -929,7 +951,8 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
         input.card_in_use[nr] = true;
         tell("the profile its stream was started for is in use"sv,
              who + " only watches: " + profile_name(picked) +
-                 " is in use on the console. To play, leave the stream and pick another profile in Moonlight");
+                 " is in use on the console. To play, leave the stream and pick another profile in Moonlight",
+             true);
         return pad_open::watching;
     };
     if (card_in_use(input, nr)) return in_use(input.picked[nr]);
@@ -968,7 +991,8 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
         tell("a controller at the console is on its profile ("s + table_note(console, taken) + ')',
              who + " only watches: " + profile_name(taken) +
                  " has a controller at the console. Turn that controller off and press a button, or pick another "
-                 "profile's PS5 Screen in Moonlight");
+                 "profile's PS5 Screen in Moonlight",
+             true);
         return pad_open::watching;
     };
     // The first of these profiles the pad may join (prospero::join_block), signed in if it isn't. Signing one in fails when
@@ -1027,7 +1051,8 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
         else if (plan.kind == Kind::console_user && held)
             tell("another controller of the host's plays as the console's user"s + note,
                  who + " only watches: " + profile_name(held) +
-                     " plays on another device's controller. To play, pick another profile's PS5 Screen in Moonlight");
+                     " plays on another device's controller. To play, pick another profile's PS5 Screen in Moonlight",
+                 true);
         else
             tell("every profile of its device is taken"s + note, who + " has no profile left for another controller");
         return pad_open::watching;
@@ -1126,6 +1151,7 @@ static bool switch_seat(input_raw_t &input, int nr, std::size_t &round) {
         }
         input.host_profiles.add(next, input.owner[nr]);
     }
+    pass_pad_gone(input, nr);  // a request or turn for this controller ends: it leaves the profile in front
     ps_pad_close(input.pads[nr]);
     removed_device();
     input.pads[nr] = nullptr;
@@ -1207,6 +1233,7 @@ void check_seat_switches(input_raw_t &input) {
 // profile it gets then. The profile it sat in is signed out in a while if the host signed it in and no pad sits in it
 // (release_profile). Returns that profile. Caller holds input.mutex.
 uint32_t bench_pad(input_raw_t &input, int nr) {
+    pass_pad_gone(input, nr);
     const uint32_t seated = input.seat[nr];
     set_motors(input, nr, 0, 0);
     set_triggers(input, nr, prospero::triggers_off);
@@ -1309,6 +1336,8 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
     std::vector<std::string> streaming;
     for (const auto &session : rtsp_stream::session_infos()) streaming.push_back(session.client_cert);
     const auto table = cached_controller_table();
+    prospero::PassFacts pass;
+    std::string pass_guest, pass_holder;  // their certificates
     prospero::OwnDevices devices;  // the host's own devices (prospero::own_bus_ids)
     const auto seconds = [](std::chrono::steady_clock::duration time) {
         return std::max<long long>(0, std::chrono::duration_cast<std::chrono::seconds>(time).count());
@@ -1348,6 +1377,12 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
             // Only one in its grace is held for a device (prospero::HostProfiles::for_other_device), not a kept one.
             for (const uint32_t user : signed_by_host) held_for.emplace_back(user, input.host_profiles.device_of(user));
             for (const auto &entry : input.sign_out_at) pending.push_back({entry.user, seconds(entry.at - now)});
+            pass.state = input.pass.current();
+            pass.left_s = input.pass.seconds_left(now);
+            if (pass.state != prospero::PassState::idle) {
+                pass_guest = input.pass.guest_device();
+                pass_holder = input.pass.holder_device();
+            }
         }
     }
     // Those removed lately, read after the pads: one removed while this waited for the lock is in one or the other. Also
@@ -1356,6 +1391,9 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
     const auto own = prospero::own_bus_ids(devices);
     const auto has = [](const std::vector<uint32_t> &list, uint32_t user) { return std::find(list.begin(), list.end(), user) != list.end(); };
     prospero::SeatFacts facts;
+    pass.guest = paired_device(pass_guest).uuid;
+    pass.holder = paired_device(pass_holder).uuid;
+    facts.pass = pass;
     for (slot_t &slot : slots) {
         prospero::PadFacts &pad = slot.pad;
         pad.uuid = paired_device(slot.cert).uuid;
@@ -1410,6 +1448,8 @@ prospero::ReleaseCount release_pads(const std::string &cert) {
         const uint32_t seated = input.seat[nr];
         const gamepad_state_t &held = input.last_state[nr];
         const bool holds = prospero::wakes_pad(held.buttonFlags, held.lt, held.rt, held.lsX, held.lsY, held.rsX, held.rsY);
+        // A guest driving it gives it back first, also if the console then refuses to remove it.
+        pass_pad_gone(input, nr);
         int neutral_rc = 0;
         const int removal_rc = ps_pad_remove(input.pads[nr], &neutral_rc);
         if (prospero::pad_removal(neutral_rc, removal_rc) == prospero::PadRemoval::refused) {
@@ -1431,6 +1471,7 @@ prospero::ReleaseCount release_pads(const std::string &cert) {
         prospero::pad_released({input.waiting[nr], input.spectating[nr], input.released[nr], input.release_gate[nr], input.watch_tried[nr]},
                                holds);
         input.watch_told[nr] = {};
+        input.pass_barred[nr] = true;  // it may ask for the controller only after it joined again
         BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " taken off the console from the web page"sv
                         << (neutral_rc ? " (its neutral state didn't go, which no longer matters)"sv : ""sv)
                         << (holds ? "; its client holds something, a press after letting go adds it again"sv : "; a new press adds it again"sv);

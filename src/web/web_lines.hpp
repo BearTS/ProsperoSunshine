@@ -4,6 +4,7 @@
 #pragma once
 #include <iterator>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -131,10 +132,12 @@ inline Record app_entry(std::string_view line) {
             {"name", second == std::string_view::npos ? std::string() : std::string(rest.substr(second + 1))}};
 }
 
-// SEATS: "pad key=value ..." per controller and "profile key=value ..." per console profile (control/seat_list.hpp). A
-// line of neither kind, or without its number or id, is left out.
+// SEATS: "pad key=value ..." per controller, "profile key=value ..." per console profile and one "pass key=value ..."
+// (control/seat_list.hpp). A line of none of these kinds, or without its number, id or state, is left out; of more than one
+// pass line the last counts.
 struct Seats {
     std::vector<Record> pads, profiles;
+    std::optional<Record> pass;
 };
 
 inline Seats seats(const std::vector<std::string> &lines) {
@@ -147,6 +150,9 @@ inline Seats seats(const std::vector<std::string> &lines) {
         } else if (text.starts_with("profile ")) {
             Record record = fields(text.substr(8), {});
             if (record.count("id")) result.profiles.push_back(std::move(record));
+        } else if (text.starts_with("pass ")) {
+            Record record = fields(text.substr(5), {});
+            if (record.count("state")) result.pass = std::move(record);
         }
     }
     return result;

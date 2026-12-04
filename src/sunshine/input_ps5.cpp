@@ -47,18 +47,32 @@ using namespace std::literals;
 
 namespace platf {
 
+// What the console wants from pad nr goes to the client that drives it: its own, or a guest's it was passed to
+// (input_pass_ps5.cpp). Each pad's last values stay its own (motors, colors, triggers), so a handover only has to reset them.
 void set_motors(input_raw_t &input, int nr, uint8_t large, uint8_t small) {
     if (input.motors[nr] == std::array<uint8_t, 2>{large, small}) return;
     input.motors[nr] = {large, small};
     BOOST_LOG(debug) << "PS5 virtual pad "sv << nr << " motors "sv << int(large) << ',' << int(small);
-    if (input.feedback[nr]) input.feedback[nr]->raise(gamepad_feedback_msg_t::make_rumble(input.client_index[nr], large * 257, small * 257));
+    const auto to = input.pass.feedback_slot(nr);
+    if (input.feedback[to])
+        input.feedback[to]->raise(gamepad_feedback_msg_t::make_rumble(input.client_index[to], large * 257, small * 257));
 }
 
 static void set_color(input_raw_t &input, int nr, uint8_t r, uint8_t g, uint8_t b) {
     if (input.colors[nr] == std::array<uint8_t, 3>{r, g, b}) return;
     input.colors[nr] = {r, g, b};
     BOOST_LOG(debug) << "PS5 virtual pad "sv << nr << " light bar "sv << int(r) << ',' << int(g) << ',' << int(b);
-    if (input.feedback[nr]) input.feedback[nr]->raise(gamepad_feedback_msg_t::make_rgb_led(input.client_index[nr], r, g, b));
+    const auto to = input.pass.feedback_slot(nr);
+    if (input.feedback[to]) input.feedback[to]->raise(gamepad_feedback_msg_t::make_rgb_led(input.client_index[to], r, g, b));
+}
+
+void feedback_off(input_raw_t &input, int nr) {
+    if (!input.feedback[nr]) return;
+    input.feedback[nr]->raise(gamepad_feedback_msg_t::make_rumble(input.client_index[nr], 0, 0));
+    // Against an empty block both triggers count as changed, so both go off whatever the client holds.
+    const auto off = prospero::map_trigger_effects(prospero::triggers_off, prospero::TriggerBlock{});
+    input.feedback[nr]->raise(gamepad_feedback_msg_t::make_adaptive_triggers(input.client_index[nr], off.flags, off.type_left,
+                                                                             off.type_right, off.left, off.right));
 }
 
 void set_triggers(input_raw_t &input, int nr, const prospero::TriggerBlock &block) {
@@ -72,8 +86,10 @@ void set_triggers(input_raw_t &input, int nr, const prospero::TriggerBlock &bloc
         hex += digits[byte & 15];
     }
     BOOST_LOG(debug) << "PS5 virtual pad "sv << nr << " triggers "sv << hex;
-    if (effects.flags && input.feedback[nr]) {
-        input.feedback[nr]->raise(gamepad_feedback_msg_t::make_adaptive_triggers(input.client_index[nr], effects.flags, effects.type_left, effects.type_right, effects.left, effects.right));
+    const auto to = input.pass.feedback_slot(nr);
+    if (effects.flags && input.feedback[to]) {
+        input.feedback[to]->raise(gamepad_feedback_msg_t::make_adaptive_triggers(
+            input.client_index[to], effects.flags, effects.type_left, effects.type_right, effects.left, effects.right));
     }
 }
 
@@ -151,6 +167,7 @@ static void poll_pad_output(std::stop_token stop, input_raw_t *input) {
             if (front) input->game_in_front = *front;
             any_pad = std::any_of(input->pads.begin(), input->pads.end(), [](const ps_pad *pad) { return pad != nullptr; });
             check_seat_switches(*input);
+            pass_tick(*input);
             release_keyboard_ps(*input);
             type_texts(*input);
             if (const auto now = std::chrono::steady_clock::now(); now >= next_owner_check) {
@@ -171,7 +188,7 @@ static void poll_pad_output(std::stop_token stop, input_raw_t *input) {
                     continue;
                 }
                 // The channel is the console's, one for all players: only the host's pad feels it, so a guest doesn't feel the host's
-                // shots. A game's classic rumble is each pad's own, as before.
+                // shots. A game's classic rumble is each pad's own, as before. Both go to whoever drives the pad (set_motors).
                 const auto from_channel = input->roles.is_host(nr) ? rumble : std::array<uint8_t, 2>{0, 0};
                 const auto motors = input->motor_choice[nr].choose({output.motors[0], output.motors[1]}, from_channel, now_ms);
                 set_motors(*input, nr, motors[0], motors[1]);

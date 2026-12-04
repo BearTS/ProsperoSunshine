@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The web page without a console: serves src/web/page and stands in for the host's API with made-up data, to look at a
 change to the page in a browser on the PC. Signed in from the start; what the page posts is answered with ok and
-changes nothing, except releasing a stream's controllers and ending a stream (below). The shapes follow src/web/web_server.cpp: the lists are the control socket's lines turned into
+changes nothing, except releasing a stream's controllers, ending a stream and passing the controller (below). The shapes follow src/web/web_server.cpp: the lists are the control socket's lines turned into
 records (src/web/web_lines.hpp), so their values are strings.
 
 Usage: python3 tools/web_mock.py [port] [state]     then open http://127.0.0.1:<port>/ (default 8790)
@@ -14,6 +14,8 @@ The Players tab's data moves with real time: secs, idle and sign_out_in count, t
 In busy mode the foreground cycles through two games and the PS5 home screen.
 "Release controller" takes the device's controllers off for 20 s (a device that can choose freely is then asked who uses
 it for 6 s); "End stream" takes the stream away for 60 s.
+Passing the controller (busy mode): the Tablet, which only watches, asks for the PC's controller; unanswered, the request
+expires after 90 s and comes again 30 s later. Accept, Decline and Take back change it as the host would.
 """
 import http.server
 import json
@@ -35,6 +37,7 @@ USERS = [{"id": USER1, "name": "User1"}, {"id": SECOND, "name": "Second player"}
 RELEASED = {}  # device uuid -> when "Release controller" was posted
 ENDED = {}     # device uuid -> when "End stream" was posted
 REFUSED_ONCE = set()  # devices whose left-behind controller the mock's console already refused to remove once
+PASS = {"state": "pending", "guest": TABLET, "holder": PC, "at": START}  # passing the controller, as the host keeps it
 
 
 def fields(line, last):
@@ -172,6 +175,8 @@ def pads_now():
             pads.append(live_pad(1, PHONE, "guest", SECOND, SECOND, e % 11, False))
         if not ended(DECK):
             pads.append(pad(2, DECK, "announced", "guest", "-", "-", "-"))
+        if not ended(TABLET):  # set to watch only: its controller's slot watches, also while it drives the PC's
+            pads.append(pad(4, TABLET, "watching", "guest", "-", "-", str(e % 13)))
         if TV not in RELEASED:  # left on the console after its device stopped streaming
             pads.append(pad(3, TV, "on", "guest", WEEKEND, WEEKEND, str(3100 + e), streaming="0", problem="kept"))
         else:  # released, and with no stream nothing brings it back
@@ -179,6 +184,39 @@ def pads_now():
     elif QUIET and not ended(PC):
         pads.append(live_pad(0, PC, "host", USER1, USER1, e % 7, False))
     return pads
+
+
+def pass_now():
+    """SEATS' pass line as a record. A request ends as on the host: the guest's stream or the holder's controller going
+    (released or ended) ends it, and nobody answering for 90 s."""
+    now = time.time()
+    holder_on = any(p["uuid"] == PC and p["state"] == "on" for p in pads_now())
+    if PASS["state"] != "idle" and (not BUSY or ended(TABLET) or not holder_on):
+        PASS.update(state="idle", at=now)
+    if PASS["state"] == "pending" and now - PASS["at"] >= 90:
+        PASS.update(state="idle", at=now)
+    if PASS["state"] == "idle" and BUSY and holder_on and not ended(TABLET) and now - PASS["at"] >= 30:
+        PASS.update(state="pending", at=now)
+    if PASS["state"] == "idle":
+        return {"state": "idle", "guest": "-", "holder": "-", "left": "-"}
+    left = str(max(0, int(PASS["at"] + 90 - now + 0.999))) if PASS["state"] == "pending" else "-"
+    return {"state": PASS["state"], "guest": PASS["guest"], "holder": PASS["holder"], "left": left}
+
+
+def pass_answer(body):
+    """The host's PASS, through /api/pass: for the waiting request or running turn of that guest only."""
+    action, uuid = body.get("action"), body.get("uuid", "")
+    if action not in ("accept", "decline", "take_back") or not isinstance(uuid, str) or not uuid:
+        return 400, {"error": "check the action and device"}
+    state = pass_now()["state"]
+    wanted = "guest" if action == "take_back" else "pending"
+    if state != wanted:
+        return 400, {"error": "the controller isn't passed" if action == "take_back" else "no request for the controller is waiting"}
+    if uuid != PASS["guest"]:
+        return 400, {"error": "another device has the controller" if action == "take_back"
+                     else "another device's request is the one waiting"}
+    PASS.update(state="guest" if action == "accept" else "idle", at=time.time())
+    return 200, {"ok": True, "message": {"accept": "accepted", "decline": "declined", "take_back": "taken back"}[action]}
 
 
 def profile(uid, signed, front="0", host="-", sign_out_in="-", controllers="0"):
@@ -241,7 +279,7 @@ def overview():
         "upnp": {"state": "off", "inner": None, "outer": None},
     }
     if STATE != "old":
-        record["seats"] = {"pads": pads_now(), "profiles": profiles_now()}
+        record["seats"] = {"pads": pads_now(), "profiles": profiles_now(), "pass": pass_now()}
         screens = ({"state": "title", "name": "Gran Turismo 7"}, {"state": "system"},
                    {"state": "title", "name": "ASTRO's PLAYROOM"})
         screen = elapsed() // 8 % len(screens) if BUSY else int(empty)
@@ -376,8 +414,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/api/keyboard/title":
             set_keyboard(body if isinstance(body, dict) else {})
-        route = {"/api/streams/release-pads": release_pads, "/api/streams/end": end_stream}.get(path)
-        if route:  # the two that change the mock, so the Players tab can be seen reacting
+        route = {"/api/streams/release-pads": release_pads, "/api/streams/end": end_stream, "/api/pass": pass_answer}.get(path)
+        if route:  # those that change the mock, so the Players tab can be seen reacting
             code, answer = route(body if isinstance(body, dict) else {})
             return self.reply(json.dumps(answer), code=code)
         self.reply(json.dumps({"ok": True, "message": ""}))

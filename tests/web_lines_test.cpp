@@ -61,6 +61,13 @@ int main() {
                                "pad uuid=ABC-2", "profile front=1", "padded nr=1", "profiles id=1", ""});
     assert(seated.pads.size() == 1 && seated.pads[0].at("nr") == "2" && seated.pads[0].at("problem") == "-");
     assert(seated.profiles.size() == 1 && seated.profiles[0].at("id") == "1b1d9381" && seated.profiles[0].at("front") == "1");
+    assert(!seated.pass);
+    // The pass line: one with its state, the last of them; one without a state is left out.
+    const auto passing = seats({"pass state=pending guest=ABC-1 holder=ABC-2 left=40", "pass guest=ABC-3", "passes state=idle"});
+    assert(passing.pass && passing.pass->at("state") == "pending" && passing.pass->at("guest") == "ABC-1" &&
+           passing.pass->at("left") == "40");
+    assert(seats({"pass state=pending", "pass state=guest guest=ABC-1"}).pass->at("state") == "guest");
+    assert(!seats({"pass guest=ABC-1", "pass"}).pass);
 
     // LINKS: a list of numbers with "-" for an unknown one.
     assert((number_list("12,-,40") == std::vector<int>{12, -1, 40}));

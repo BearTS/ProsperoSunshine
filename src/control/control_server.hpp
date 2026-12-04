@@ -25,13 +25,17 @@
 //                                  role=<host|guest> seat=<id|-> bus=<id|none|-> as=<id|-> idle=<seconds|-> streaming=<0|1>
 //                                  waits=<0|1> menu_buttons=<0|1> problem=<kept|unseated|moved|->" per controller the host
 //                                  has on the console or keeps a slot for, then "OK profile id=<id> signed_in=<1|0|-> front=<0|1>
-//                                  host=<signed|kept|-> sign_out_in=<seconds|->" per console profile, then "END"
-//                                  (seat_list.hpp)
+//                                  host=<signed|kept|-> sign_out_in=<seconds|-> controllers=<n|->" per console profile,
+//                                  then "OK pass state=<idle|pending|guest> guest=<uuid|-> holder=<uuid|-> left=<seconds|->"
+//                                  (passing the controller, input/pass_control.hpp), then "END" (seat_list.hpp)
 //   RELEASEPADS <uuid>          -> takes that device's controllers off the console while its stream goes on; each is added
 //                                  again at a new press. "OK released=<n> refused=<m>" when at least one went (refused:
 //                                  the console didn't remove them, they are still on it as they were and the command can
 //                                  be sent again), "ERR ..." when none was on the console or none went
 //                                  (input/pad_release.hpp)
+//   PASS <ACCEPT|DECLINE|TAKEBACK> <guest uuid> -> answers that device's request for the controller, or takes the
+//                                  controller back from it (input/pass_control.hpp): "OK accepted|declined|taken back", or
+//                                  "ERR ..." when no request waits, another device's does, or the controller isn't passed
 //   ENDSTREAM <uuid>            -> ends that device's stream; the game and the others' streams go on ("OK ended" / "ERR ...")
 //   RENAME <uuid> <name>      -> gives a paired device another name ("OK renamed" / "ERR ...")
 //   UNPAIR <uuid>               -> removes a paired device and ends its stream ("OK removed" / "ERR ..."); its profiles go

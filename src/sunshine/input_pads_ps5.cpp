@@ -84,6 +84,8 @@ int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_
         input->last_used[id.globalIndex] = input->unseated_since[id.globalIndex] = {};
         input->unseated_told[id.globalIndex] = input->released[id.globalIndex] = false;
         input->release_gate[id.globalIndex].clear();
+        input->pass_gate[id.globalIndex] = input->pass_barred[id.globalIndex] = false;
+        input->last_state[id.globalIndex] = {};  // a state of the slot's last client says nothing about this one
         // The host's pad is the first one of the host's device; every other one, from another device or a second
         // controller on the host's, is a guest (pad_roles.hpp). Each plays as a profile of its device (add_pad): the
         // console asks nobody who uses a controller. The role is the device's from the start; a guest's pad only opens
@@ -111,6 +113,8 @@ int rebind_gamepad(input_t &input, const gamepad_id_t &id, feedback_queue_t feed
     const int nr = id.globalIndex;
     const uint32_t picked = gamepad_picked(feedback);
     std::lock_guard lock(input->mutex);
+    // Another stream of its device takes the slot over, as at a reconnect: a request or turn of it ends.
+    pass_slot_gone(*input, nr);
     // The stream taking up its device's last one may have been started for another profile, or for none while the pad sits
     // in a profile its device may no longer play as without one picked (prospero::handover_keeps): the pad goes, and a
     // press adds it anew, in the profile it gets now. Its device's own keyboard and mouse sat where its first pad played.
@@ -170,6 +174,7 @@ void close_kbm_without_pad(input_raw_t &input, const std::string &owner) {
 void free_gamepad(input_t &input, int nr) {
     if (nr < 0 || nr >= MAX_GAMEPADS) return;
     std::lock_guard lock(input->mutex);
+    pass_slot_gone(*input, nr);  // first, while what the console wants from a passed pad still goes to the guest
     const uint32_t seated = input->seat[nr];
     input->seat[nr] = 0;
     input->picked[nr] = 0;
@@ -265,6 +270,8 @@ void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_sta
     if (input->keyboard_ps[nr]) state.buttonFlags |= HOME;
     const bool used = prospero::wakes_pad(state.buttonFlags, state.lt, state.rt, state.lsX, state.lsY, state.rsX, state.rsY);
     if (used) input->last_used[nr] = std::chrono::steady_clock::now();
+    // Passing the controller (input_pass_ps5.cpp): before a watching slot's try to join, as a guest's slot watches.
+    if (pass_input(*input, nr, state)) return;
     if (input->waiting[nr]) {
         // input/pad_release.hpp decides, and its tests run these same calls: a press of the client's own adds the
         // controller (for one taken off while something was held, only after letting go); a slot that watches or was
@@ -278,6 +285,7 @@ void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_sta
         switch (open_pad(*input, nr, host)) {
             case pad_open::opened:
                 prospero::pad_opened(slot);
+                input->pass_barred[nr] = false;  // joined: it may ask for the controller again once it watches
                 break;
             case pad_open::watching:
                 prospero::pad_watches(slot);
@@ -357,17 +365,20 @@ void gamepad_touch(input_t &input, const gamepad_touch_t &touch) {
     const int nr = touch.id.globalIndex;
     if (nr < 0 || nr >= MAX_GAMEPADS) return;
     std::lock_guard lock(input->mutex);
-    if (!input->pads[nr]) return;
+    // A guest driving another player's controller touches that one; the holder's touch goes nowhere meanwhile.
+    ps_pad *passed = nullptr;
+    const bool routed = pass_route(*input, nr, passed);
+    if (!routed && !input->pads[nr]) return;
     auto &fingers = input->touch[nr];
     // Sunshine sends this when a session ends and the pad stays. A last motion sample left in place would keep turning a
     // game's camera; a client sending it mid-stream only loses the 10 ms to its next sample.
     if (touch.eventType == prospero::moonlight::touch_cancel_all) {
         fingers.clear();
-        ps_pad_rest(input->pads[nr]);
+        if (ps_pad *rest = routed ? passed : input->pads[nr]) ps_pad_rest(rest);
         return;
     }
     // The touchpad moves the pointer of some of the console's screens.
-    ps_pad *pad = pad_for_input(*input, nr);
+    ps_pad *pad = routed ? passed : pad_for_input(*input, nr);
     if (!pad) return;
     if (!fingers.update(touch.eventType, touch.pointerId, touch.x, touch.y)) return;
     std::array<ps_pad_touch, 2> points{};
@@ -382,7 +393,8 @@ void gamepad_motion(input_t &input, const gamepad_motion_t &motion) {
     const int nr = motion.id.globalIndex;
     if (nr < 0 || nr >= MAX_GAMEPADS) return;
     std::lock_guard lock(input->mutex);
-    ps_pad *pad = pad_for_input(*input, nr);
+    ps_pad *passed = nullptr;
+    ps_pad *pad = pass_route(*input, nr, passed) ? passed : pad_for_input(*input, nr);
     if (!pad) return;
     if (motion.motionType == prospero::moonlight::motion_accel) {
         const float xyz[3] = {prospero::accel_to_g(motion.x), prospero::accel_to_g(motion.y), prospero::accel_to_g(motion.z)};

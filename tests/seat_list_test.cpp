@@ -149,11 +149,35 @@ int main() {
     }
 
     assert(seats_answer({}) == "END");
-    const std::string answer = seats_answer({{host, seated}, {profile}});
+    const std::string answer = seats_answer({{host, seated}, {profile}, std::nullopt});
     assert(answer == "OK " + pad_line(host) + "\nOK " + pad_line(seated) + "\nOK " + profile_line(profile) + "\nEND");
+
+    // Passing the controller: one line after the profiles while the platform tells (it always does).
+    {
+        PassFacts pass;
+        assert(pass_line(pass) == "pass state=idle guest=- holder=- left=-");
+        pass.guest = "UUID-B";  // left over from what ended: not shown
+        pass.left_s = 12;
+        assert(pass_line(pass) == "pass state=idle guest=- holder=- left=-");
+        pass = {PassState::pending, "UUID-B", "UUID-A", 63};
+        assert(pass_line(pass) == "pass state=pending guest=UUID-B holder=UUID-A left=63");
+        pass = {PassState::guest, "UUID-B", "", 63};
+        assert(pass_line(pass) == "pass state=guest guest=UUID-B holder=- left=-");
+        pass = {PassState::pending, "has space", "UUID-A", -1};
+        assert(pass_line(pass) == "pass state=pending guest=- holder=UUID-A left=-");
+        SeatFacts facts{{host}, {profile}, PassFacts{PassState::pending, "UUID-B", "UUID-A", 9}};
+        const std::string with_pass = seats_answer(facts);
+        assert(with_pass == "OK " + pad_line(host) + "\nOK " + profile_line(profile) +
+                                "\nOK pass state=pending guest=UUID-B holder=UUID-A left=9\nEND");
+        const auto read = web::seats(web::ok_lines(with_pass));
+        assert(read.pass && read.pass->at("state") == "pending" && read.pass->at("guest") == "UUID-B");
+        assert(read.pass->at("holder") == "UUID-A" && read.pass->at("left") == "9");
+        assert(read.pads.size() == 1 && read.profiles.size() == 1);
+    }
 
     // As the web page reads it (web_lines.hpp).
     const auto seats = web::seats(web::ok_lines(answer));
+    assert(!seats.pass);
     assert(seats.pads.size() == 2 && seats.profiles.size() == 1);
     assert(seats.pads[0].at("nr") == "0" && seats.pads[0].at("uuid") == "UUID-A" && seats.pads[0].at("as") == "1b1d9381");
     assert(seats.pads[0].at("problem") == "kept" && seats.pads[0].at("role") == "host");

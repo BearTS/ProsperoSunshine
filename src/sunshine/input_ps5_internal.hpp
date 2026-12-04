@@ -11,6 +11,7 @@
 #include "input/pad_roles.hpp"
 #include "input/pad_settings.hpp"
 #include "input/pad_touch.hpp"
+#include "input/pass_control.hpp"
 #include "input/profile_rules.hpp"
 #include "input/text_typist.hpp"
 #include "platform/ps5/haptic_envelope.hpp"
@@ -209,6 +210,14 @@ struct input_raw_t {
     prospero::HapticEnvelope haptics;
     std::atomic_bool haptics_enabled{false};  // haptic_mode = rumble
     std::array<prospero::MotorChoice, MAX_GAMEPADS> motor_choice{};
+    // Passing the controller (input/pass_control.hpp, input_pass_ps5.cpp): the request or turn; per slot, whether its
+    // client has to let go before its input goes on (who got the controller at a handover), and whether it was taken off
+    // the console from the web page since it last joined (it may not ask until then); whether the guest's input waits as
+    // no game is in front, when it was told so, and when the holder was last looked at.
+    prospero::PassControl<MAX_GAMEPADS> pass;
+    std::array<bool, MAX_GAMEPADS> pass_gate{}, pass_barred{};
+    bool pass_waits = false;
+    std::chrono::steady_clock::time_point pass_waits_told{}, pass_checked{};
 };
 
 // A paired device by its certificate: its uuid (what device_profiles.txt goes by) and its name, for notifications.
@@ -222,6 +231,9 @@ enum class pad_open { opened, watching, failed };
 // input_ps5.cpp
 void set_motors(input_raw_t &input, int nr, uint8_t large, uint8_t small);
 void set_triggers(input_raw_t &input, int nr, const prospero::TriggerBlock &block);
+// Stops what slot nr's client feels, whatever was sent before: motors still, trigger effects off. For the one who stops
+// driving a controller when it is passed (input_pass_ps5.cpp).
+void feedback_off(input_raw_t &input, int nr);
 void removed_device();
 void settle_bus();
 // Held from a device's add to its bind (open_seated, add_kbm_device), and around each read of the console's controller
@@ -263,6 +275,9 @@ bool kbm_sign_in(input_raw_t &input, kbm_t &kbm);
 bool kbm_sits_in(const input_raw_t &input, uint32_t user);
 void close_kbm_of_ended_streams(input_raw_t &input, const std::vector<std::string> &streaming);
 void check_seat_switches(input_raw_t &input);
+// Whether a controller at the console is on this profile, by a read of the console's controller table now. Caller holds
+// input.mutex.
+prospero::Answer controller_at_console_on(const input_raw_t &input, uint32_t user);
 
 // input_pads_ps5.cpp
 void request_motion(const input_raw_t &input, int nr);
@@ -271,6 +286,24 @@ prospero::MenuAccess pad_menu_access(input_raw_t &input, int nr);  // caller hol
 void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_state);
 void forget_pad_state(input_raw_t &input, int nr);
 void close_kbm_without_pad(input_raw_t &input, const std::string &owner);
+
+// input_pass_ps5.cpp: passing the controller between devices (input/pass_control.hpp). Caller holds input.mutex.
+// Whether passing the controller took this state of slot nr's client (the guest's goes into the holder's controller, the
+// holder's goes nowhere while the guest drives, a waiting guest's doesn't try to join): apply_gamepad does nothing more
+// with it then.
+bool pass_input(input_raw_t &input, int nr, const gamepad_state_t &state);
+// Touch and motion of slot nr: false to go on as usual; true when passing the controller takes them, with the controller
+// they go to, or null to drop them.
+bool pass_route(input_raw_t &input, int nr, ps_pad *&pad);
+// From poll_pad_output: the holds, a request nobody answered, the holder still playing.
+void pass_tick(input_raw_t &input);
+// Slot nr's controller is about to go from the console (taken off, benched, switching profile): a request or turn it
+// holds for ends.
+void pass_pad_gone(input_raw_t &input, int nr);
+// Slot nr goes (its stream left, or another stream of its device takes it over): a request or turn of it ends.
+void pass_slot_gone(input_raw_t &input, int nr);
+// "To ask <holder> for the controller, hold Up+Triangle 2 s" while the device with this certificate could ask, else "".
+std::string pass_hint_for(input_raw_t &input, const std::string &cert);
 
 // input_kbm_ps5.cpp
 // Whether the input this thread passes on is what a client sent (a packet of its stream, patch 0022), not a state

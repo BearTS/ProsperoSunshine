@@ -6,7 +6,9 @@
 // Portable (tests/seat_list_test.cpp).
 #pragma once
 #include "control/device_profiles.hpp"
+#include "input/pass_control.hpp"
 #include "input/profile_rules.hpp"
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,9 +51,19 @@ struct ProfileFacts {
     int controllers = -1;
 };
 
+// Passing the controller (input/pass_control.hpp): no request, one waiting for the holder's answer, or a guest driving
+// the holder's controller; the two devices by uuid (empty for none or one the host doesn't know) and the seconds left to
+// answer (-1 when nothing waits).
+struct PassFacts {
+    PassState state = PassState::idle;
+    std::string guest, holder;
+    long long left_s = -1;
+};
+
 struct SeatFacts {
     std::vector<PadFacts> pads;
     std::vector<ProfileFacts> profiles;
+    std::optional<PassFacts> pass;  // the platform always tells
 };
 
 // Whether the host holds the profile for another device than this one (its uuid), as HostProfiles::for_other_device: only
@@ -138,11 +150,23 @@ inline std::string profile_line(const ProfileFacts &profile) {
            " controllers=" + (profile.controllers < 0 ? std::string("-") : std::to_string(profile.controllers));
 }
 
-// The whole answer: the controllers by slot, then the profiles in the order given, then END.
+// "pass state=<idle|pending|guest> guest=<uuid|-> holder=<uuid|-> left=<seconds|->": SEATS, after "OK ". guest and holder
+// while a request waits or a turn runs; left while a request waits.
+inline std::string pass_line(const PassFacts &pass) {
+    static constexpr const char *states[] = {"idle", "pending", "guest"};
+    const bool idle = pass.state == PassState::idle;
+    return std::string("pass state=") + states[static_cast<int>(pass.state)] +
+           " guest=" + (idle ? std::string("-") : seat_detail::word(pass.guest)) +
+           " holder=" + (idle ? std::string("-") : seat_detail::word(pass.holder)) +
+           " left=" + seat_detail::seconds(pass.state == PassState::pending ? pass.left_s : -1);
+}
+
+// The whole answer: the controllers by slot, then the profiles in the order given, then passing the controller, then END.
 inline std::string seats_answer(const SeatFacts &facts) {
     std::string out;
     for (const auto &pad : facts.pads) out += "OK " + pad_line(pad) + '\n';
     for (const auto &profile : facts.profiles) out += "OK " + profile_line(profile) + '\n';
+    if (facts.pass) out += "OK " + pass_line(*facts.pass) + '\n';
     return out + "END";
 }
 
