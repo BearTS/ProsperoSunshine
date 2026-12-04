@@ -8,6 +8,7 @@
 #include "input/keyboard_pad.hpp"
 #include "input/pad_settings.hpp"
 #include "input/pad_touch.hpp"
+#include "input/pass_control.hpp"
 #include "input/profile_rules.hpp"
 #include "input/title_profile.hpp"
 
@@ -425,6 +426,109 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                        (join_outcome(card ? Kind::card : Kind::console_user, block) == JoinOutcome::join));
             FUZZ_CHECK(padless_kbm_joins(kind, block, true) == (block != JoinBlock::held && block != JoinBlock::unknown));
             FUZZ_CHECK(!padless_kbm_joins(PadlessKbm::none, block, use_in.ConsumeBool()));
+        }
+    }
+
+    // Passing the controller (pass_control.hpp): any order of states, the clock, requests, the web page's answers and
+    // controllers going. Never two drivers, a guest drives only after an accept, a take back always works, and a request
+    // never outlives its 90 s.
+    {
+        PassControl<4> pass;
+        auto now = clock_type::time_point() + std::chrono::hours(1);
+        static const char *const devices[] = {"a", "b", "c", ""};
+        static const uint32_t chords[] = {
+            0, pass::ask_chord, pass::give_chord, pass::decline_chord, moonlight::dpad_up, moonlight::x, moonlight::a};
+        bool turn = false;  // a to_guest step came, and nothing ended it since
+        std::optional<clock_type::time_point> asked_at;  // when the waiting request was taken
+        const auto check = [&](const PassStep &step, PassState before) {
+            if (step.hand == PassStep::Hand::to_guest) {
+                FUZZ_CHECK(before == PassState::pending && !turn);
+                turn = true;
+            }
+            if (step.hand == PassStep::Hand::to_holder || step.hand == PassStep::Hand::ended) {
+                FUZZ_CHECK(before == PassState::guest && turn && step.turn);
+                turn = false;
+            }
+            if (step.notice && *step.notice == PassNotice::asked) {
+                FUZZ_CHECK(before == PassState::idle && step.hand == PassStep::Hand::none && pass.current() == PassState::pending);
+                asked_at = now;
+            }
+            if (pass.current() != PassState::pending) asked_at.reset();
+            FUZZ_CHECK((pass.current() == PassState::guest) == turn);
+            int drivers = 0;
+            for (std::size_t nr = 0; nr < 4; ++nr) {
+                drivers += pass.drives(nr);
+                FUZZ_CHECK(!(pass.drives(nr) && pass.withheld(nr)));
+                FUZZ_CHECK(pass.withheld(nr) == (turn && static_cast<int>(nr) == pass.holder()));
+                FUZZ_CHECK(pass.feedback_slot(nr) < 4);
+            }
+            FUZZ_CHECK(drivers == (turn ? 1 : 0));
+            if (pass.current() != PassState::idle)
+                FUZZ_CHECK(pass.guest() != pass.holder() && pass.guest() >= 0 && pass.holder() >= 0);
+            const long long left = pass.seconds_left(now);
+            FUZZ_CHECK(pass.current() == PassState::pending ? left >= 0 && left <= 90 : left == -1);
+        };
+        while (in.remaining_bytes() > 0) {
+            now += in.ConsumeBool() ? std::chrono::milliseconds(in.ConsumeIntegralInRange<int>(0, 3000))
+                                    : std::chrono::milliseconds(in.ConsumeIntegralInRange<int>(0, 100000));
+            const PassState before = pass.current();
+            const auto nr = in.ConsumeIntegralInRange<std::size_t>(0, 4);  // 4 is out of range
+            switch (in.ConsumeIntegralInRange<int>(0, 7)) {
+            case 0: {
+                const uint32_t buttons =
+                    in.ConsumeBool() ? chords[in.ConsumeIntegralInRange<std::size_t>(0, 6)] : in.ConsumeIntegral<uint32_t>();
+                check(pass.state(nr, buttons, now), before);
+                break;
+            }
+            case 1: {
+                const PassStep step = pass.tick(now);
+                check(step, before);
+                // A request never waits beyond its 90 s.
+                if (before == PassState::pending && asked_at && now - *asked_at >= pass::answer_time)
+                    FUZZ_CHECK(pass.current() != PassState::pending);
+                break;
+            }
+            case 2:
+            case 3: {
+                PassAsk asked;
+                asked.slot = in.ConsumeIntegralInRange<int>(-1, 4);
+                asked.device = devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)];
+                asked.watches = in.ConsumeBool();
+                asked.holder_kind = static_cast<PassAsk::Holder>(in.ConsumeIntegralInRange<int>(0, 2));
+                asked.holder = in.ConsumeIntegralInRange<int>(-1, 4);
+                asked.holder_device = devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)];
+                for (const int slot : pass.asking(now)) FUZZ_CHECK(slot >= 0 && slot < 4);
+                const PassStep step = pass.ask(asked, now);
+                check(step, before);
+                if (step.notice && *step.notice == PassNotice::asked)
+                    FUZZ_CHECK(asked.watches && !asked.device.empty() && asked.device != asked.holder_device &&
+                               asked.slot != asked.holder);
+                break;
+            }
+            case 4: {
+                PassAnswer result{};
+                const auto action = static_cast<PassAction>(in.ConsumeIntegralInRange<int>(0, 2));
+                check(pass.answer(action, devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)], result), before);
+                (void)pass_answer_line(action, result);
+                break;
+            }
+            case 5: check(pass.pad_gone(nr), before); break;
+            case 6: check(pass.slot_gone(nr), before); break;
+            case 7:
+                // The holder's tap of Up+Square always takes the controller back.
+                if (before == PassState::guest) {
+                    const auto holder = static_cast<std::size_t>(pass.holder());
+                    check(pass.state(holder, 0, now), before);
+                    if (pass.current() == PassState::guest) {
+                        now += std::chrono::milliseconds(1);
+                        check(pass.state(holder, pass::give_chord, now), pass.current());
+                        now += std::chrono::milliseconds(in.ConsumeIntegralInRange<int>(0, 500));
+                        check(pass.state(holder, 0, now), PassState::guest);
+                    }
+                    FUZZ_CHECK(pass.current() == PassState::idle);
+                }
+                break;
+            }
         }
     }
     return 0;
