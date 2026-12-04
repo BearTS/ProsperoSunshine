@@ -315,7 +315,7 @@ until it fetches the app pictures anew.
 
 **Switching profile:** a player on a device with more than one profile switches to its next free one with
 **Ctrl+Backspace** on a keyboard, or by holding **L1+L2+R1+R2** for two seconds on a controller. The console shows "<old>
-passed the controller to <new>", and that controller starts there next time. Once it has gone round all of them, or after
+switched to <new>", and that controller starts there next time. Once it has gone round all of them, or after
 a refused switch, it waits 20 seconds before it can switch again, so nobody fills the screen with notifications.
 
 **Changing a device's profiles while it streams:** the stream goes on. Profiles added are there at once, and the console

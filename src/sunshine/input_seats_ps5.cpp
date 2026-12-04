@@ -1178,7 +1178,7 @@ static bool switch_seat(input_raw_t &input, int nr, std::size_t &round) {
     seats().remember(device.uuid, input.client_index[nr], next);
     input.switched[nr] = next;  // added again in this stream, it comes back here (prospero::join_plan)
     BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " switched to its device's next profile"sv;
-    ps_notify((profile_name(current) + " passed the controller to " + profile_name(next)).c_str());
+    ps_notify((profile_name(current) + " switched to " + profile_name(next)).c_str());
     release_profile(input, current);
     return true;
 }
