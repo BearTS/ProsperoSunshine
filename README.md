@@ -178,7 +178,7 @@ reads, on the same character, profile and saves, as when you hand someone the co
 of a contributor, issue 71). Any device whose stream only watches may ask, also one set to watch only, but not a second
 controller of the player's own device. All by button position, on any controller:
 
-- The friend holds **Up+Triangle** for 2 seconds to ask. The console says who asks.
+- The friend holds **Up+Triangle** for 2 seconds to ask, while a game is in front. The console says who asks.
 - The player holds **Up+Square** for 3 seconds to accept, or taps **Down+Square** to decline. Both still reach the game,
   so pause it first if they do something there. A hold that began before the request doesn't count.
 - The friend then plays the player's controller: the game sees the same controller, and rumble and trigger effects go to

@@ -58,6 +58,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             if (access == MenuAccess::denied) FUZZ_CHECK((passed & (moonlight::home | moonlight::back)) == 0);
             FUZZ_CHECK((passed & ~flags) == 0);
         }
+        // A guest driving another player's controller never sends PS or Create (pass_control.hpp).
+        FUZZ_CHECK((guest_buttons(flags) & (moonlight::home | moonlight::back)) == 0 && (guest_buttons(flags) & ~flags) == 0);
         (void)wakes_pad(flags, lt, rt, lx, ly, rx, ry);
         (void)holds_switch(flags, lt, rt);
         (void)has_touchpad(in.ConsumeIntegral<uint16_t>(), flags);

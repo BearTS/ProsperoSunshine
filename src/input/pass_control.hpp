@@ -351,9 +351,21 @@ private:
     clock::time_point since_{};
 };
 
-// The one who gets the controller at a handover: what its client holds then stays out of the game until it lets go (a
-// state of its client with nothing pressed or pushed far: used as gamepad_map.hpp's wakes_pad says). Whether this state
-// goes on; real: its client sent it.
+// Who may ask (the platform's facts on slot nr): its slot only watches (waiting, its device has no profile for it now), it
+// wasn't taken off the console from the web page since it last joined, its device has no controller on the console, and
+// the host knows the device. Whether the holder is its own device is PassControl::ask's to decide.
+constexpr bool may_ask(bool waiting, bool watching, bool released_since_join, bool device_has_pad, bool device_known) {
+    return waiting && watching && !released_since_join && !device_has_pad && device_known;
+}
+
+// What of the guest's buttons goes into the holder's controller: never PS or Create (Sunshine's held Select, Windows+Esc
+// and the keyboard pad's F1 and F2 are PS and Create by then), whatever ps_button_all_players or the console's menus say.
+constexpr uint32_t guest_buttons(uint32_t pressed) { return pressed & ~(moonlight::home | moonlight::back); }
+
+// The one who gets the controller at a handover: what its client holds then stays out of the game until it lets go. The
+// gate is armed only when its client's last state held something (used as gamepad_map.hpp's wakes_pad says), as an idle
+// controller sends nothing until its next press, which must go through. Whether this state goes on; real: its client
+// sent it.
 inline bool neutral_gate(bool &waits_for_neutral, bool used, bool real) {
     if (waits_for_neutral && real && !used) waits_for_neutral = false;
     return !waits_for_neutral;
@@ -378,7 +390,7 @@ inline std::string pass_notice_text(const PassStep &step, const std::string &gue
     case PassNotice::busy: return "A request for the controller is already waiting";
     case PassNotice::passed: return "The controller is passed already. Ask again once it is back";
     case PassNotice::at_console: return "Passing the controller from a controller at the console isn't supported yet";
-    case PassNotice::nobody: return "No stream's controller plays as the profile in front, so there is none to pass";
+    case PassNotice::nobody: return "There is no controller to pass: no game in front plays on a stream's controller";
     }
     return {};
 }

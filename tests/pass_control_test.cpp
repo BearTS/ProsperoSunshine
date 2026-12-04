@@ -393,7 +393,20 @@ int main() {
     assert(pass_answer_line(PassAction::take_back, PassAnswer::other_guest) == "ERR another device has the controller");
     assert(pass_answer_line(PassAction::take_back, PassAnswer::not_passed) == "ERR the controller isn't passed");
 
+    // Who may ask: only a slot that watches, not released since it joined, of a known device with no controller on the console.
+    assert(may_ask(true, true, false, false, true));
+    assert(!may_ask(false, true, false, false, true));  // not waiting: it plays
+    assert(!may_ask(true, false, false, false, true));  // announced, never tried: its first press may join it
+    assert(!may_ask(true, true, true, false, true));  // released from the web page, not joined since
+    assert(!may_ask(true, true, false, true, true));  // another controller of its device plays
+    assert(!may_ask(true, true, false, false, false));  // a device the host doesn't know
+    // The guest's buttons: PS and Create never, everything else as it is.
+    assert(guest_buttons(moonlight::home | moonlight::back | moonlight::a) == moonlight::a);
+    assert(guest_buttons(pass::chord_buttons) == (pass::chord_buttons & ~(moonlight::home | moonlight::back)));
+    assert(guest_buttons(moonlight::touchpad | moonlight::misc | up) == (moonlight::touchpad | moonlight::misc | up));
+
     // The one who gets the controller waits for a state of its client with nothing held; Sunshine's own states don't count.
+    // The platform arms the gate only when the client's last state held something: an idle client's first press goes on.
     {
         bool waits = true;
         assert(!neutral_gate(waits, true, true));
@@ -402,6 +415,8 @@ int main() {
         assert(neutral_gate(waits, true, true));
         bool open = false;
         assert(neutral_gate(open, true, false));
+        bool idle = false;  // its last state held nothing at the handover
+        assert(neutral_gate(idle, true, true) && !idle);
     }
 
     // The notices.
@@ -428,7 +443,7 @@ int main() {
         assert(text(PassNotice::busy) == "A request for the controller is already waiting");
         assert(text(PassNotice::passed) == "The controller is passed already. Ask again once it is back");
         assert(text(PassNotice::at_console) == "Passing the controller from a controller at the console isn't supported yet");
-        assert(text(PassNotice::nobody) == "No stream's controller plays as the profile in front, so there is none to pass");
+        assert(text(PassNotice::nobody) == "There is no controller to pass: no game in front plays on a stream's controller");
         assert(pass_hint("User1") == "To ask User1 for the controller, hold Up+Triangle 2 s");
         assert(pass_waits_text("Phone") == "Phone's input waits until a game is in front");
     }

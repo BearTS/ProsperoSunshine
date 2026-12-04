@@ -67,11 +67,14 @@ prospero::PassAsk pass_ask(input_raw_t &input, int nr) {
     asked.device = input.owner[nr];
     bool own_pad = false;
     for (int m = 0; m < MAX_GAMEPADS && !own_pad; ++m) own_pad = input.pads[m] && input.owner[m] == asked.device;
-    asked.watches = !asked.device.empty() && input.waiting[nr] && input.spectating[nr] && !input.pass_barred[nr] && !own_pad;
+    asked.watches =
+        prospero::may_ask(input.waiting[nr], input.spectating[nr], input.pass_barred[nr], own_pad, !asked.device.empty());
     if (!asked.watches) {
         BOOST_LOG(debug) << "PS5 virtual pad "sv << nr << ": Up+Triangle held, but it doesn't only watch; nothing asked"sv;
         return asked;
     }
+    // No game in front (the home screen, the console's own screens): nothing to pass.
+    if (!input.game_in_front) return asked;
     uint32_t front = 0;
     if (const int h = holder_slot(input, front); h >= 0) {
         asked.holder_kind = prospero::PassAsk::Holder::stream;
@@ -125,6 +128,11 @@ void apply_pass(input_raw_t &input, const prospero::PassStep &step) {
         input.triggers[h] = prospero::triggers_off;
         input.colors[h] = {};
     };
+    // Whether a slot's client held something in its last state: then it has to let go first once it gets the controller.
+    const auto holds = [&](int nr) {
+        const gamepad_state_t &last = input.last_state[nr];
+        return prospero::wakes_pad(last.buttonFlags, last.lt, last.rt, last.lsX, last.lsY, last.rsX, last.rsY);
+    };
     if (slots && step.hand != Hand::none) {
         input.touch[g].clear();
         input.combo[g] = {};
@@ -135,7 +143,7 @@ void apply_pass(input_raw_t &input, const prospero::PassStep &step) {
             feedback_off(input, h);
             restart_holder();
             input.pass_gate[h] = false;
-            input.pass_gate[g] = true;
+            input.pass_gate[g] = holds(g);
             break;
         // ended: the holder's controller is about to go (or went); while it is still there it lets go as well, as the
         // console may refuse to remove it (release_pads).
@@ -144,7 +152,7 @@ void apply_pass(input_raw_t &input, const prospero::PassStep &step) {
             feedback_off(input, g);
             restart_holder();
             input.pass_gate[g] = false;
-            input.pass_gate[h] = true;
+            input.pass_gate[h] = holds(h);
             break;
         case Hand::none: break;
         }
@@ -190,11 +198,11 @@ void drive(input_raw_t &input, int g, const gamepad_state_t &state) {
         const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
         pressed = input.combo[g].apply(pressed, now_ms, config::input.back_button_timeout.count());
     }
-    constexpr uint32_t menus = prospero::moonlight::home | prospero::moonlight::back;
-    if ((pressed & menus) && !input.ps_held[g])
+    const uint32_t passed = prospero::guest_buttons(pressed);
+    if ((pressed & ~passed) && !input.ps_held[g])
         BOOST_LOG(info) << "PS5 virtual pad "sv << g << ": PS or Create ignored, it plays another player's controller"sv;
-    input.ps_held[g] = pressed & menus;
-    const auto mapped = prospero::map_gamepad(pressed & ~menus, state.lt, state.rt, state.lsX, state.lsY, state.rsX, state.rsY);
+    input.ps_held[g] = pressed & ~passed;
+    const auto mapped = prospero::map_gamepad(passed, state.lt, state.rt, state.lsX, state.lsY, state.rsX, state.rsY);
     const ps_pad_state out{mapped.buttons, mapped.lx, mapped.ly, mapped.rx, mapped.ry, mapped.l2, mapped.r2};
     ps_pad_send(pad, &out);
 }
@@ -255,7 +263,7 @@ void pass_slot_gone(input_raw_t &input, int nr) {
 }
 
 std::string pass_hint_for(input_raw_t &input, const std::string &cert) {
-    if (cert.empty() || input.pass.current() != prospero::PassState::idle) return {};
+    if (cert.empty() || !input.game_in_front || input.pass.current() != prospero::PassState::idle) return {};
     uint32_t front = 0;
     const int h = holder_slot(input, front);
     if (h < 0 || input.owner[h] == cert) return {};
