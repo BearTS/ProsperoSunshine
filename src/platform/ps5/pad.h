@@ -56,9 +56,13 @@ int ps_pad_open(uint32_t user_id, ps_pad **out);
 // The system's id for the pad: the handle the add ioctl gave, which SceShellCore logs as the device id (0x34030d on
 // 10.20; profile_seat.h binds a profile to it). 0 for NULL.
 uint32_t ps_pad_device_id(const ps_pad *pad);
-// The ids (ps_pad_device_id) of the pads this process removed within the last within_ms, at most max of the latest 16:
-// how many. The console's controller table may still list one for a moment after (profile_seat.h), and it is the host's.
-int ps_pad_recently_removed(uint32_t *ids, int max, uint32_t within_ms);
+// The handles (ps_pad_device_id, ps_keyboard_device_id, ps_mouse_device_id) of the pads, keyboards and mice this process
+// removed within the last within_ms (the latest 16), then of those whose delete failed (the latest 16, for the process's
+// life: they may stay on the bus), at most max: how many. The console's controller table may still list one for a moment
+// after (profile_seat.h), and it is the host's.
+int ps_removed_devices(uint32_t *ids, int max, uint32_t within_ms);
+// For pad.c and kbm.c: a device's delete was sent; deleted: it succeeded.
+void ps_device_removed(uint32_t handle, int deleted);
 // Feeds one state; it stays in effect until the next one.
 int ps_pad_send(ps_pad *pad, const ps_pad_state *state);
 // Touch and motion arrive apart from the buttons; each stays in effect until changed. Layouts: docs/re/pad-input.md.

@@ -9,6 +9,7 @@
 //                         buttons @0x1a, wheel @0x1b, tilt @0x1c, u32 4 @0x24
 //   delete    0x80104850  { u8 op = 5; u32 handle @8 }
 #include "kbm.h"
+#include "pad.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -75,7 +76,9 @@ static int insert(const struct device *device, unsigned long code, uint8_t *bloc
 static int remove_device(const struct device *device, int rc)
 {
     struct { uint8_t op; uint8_t pad[7]; uint32_t handle; uint32_t pad2; } del = {5, {0}, (uint32_t)device->handle, 0};
-    if (ioctl(device->fd, IOCTL_DELETE, &del) != 0 && !rc) rc = errno ? -errno : -EIO;
+    const int deleted = ioctl(device->fd, IOCTL_DELETE, &del) == 0;
+    if (!deleted && !rc) rc = errno ? -errno : -EIO;
+    ps_device_removed((uint32_t)device->handle, deleted);
     close(device->fd);
     return rc;
 }

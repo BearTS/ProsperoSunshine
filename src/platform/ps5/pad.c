@@ -89,7 +89,7 @@ int ps_pad_open(uint32_t user_id, ps_pad **out)
     ps_pad *pad = malloc(sizeof *pad);
     if (!pad) {
         struct { uint8_t op; uint8_t pad[7]; uint32_t handle; uint32_t pad2; } del = {5, {0}, (uint32_t)handle, 0};
-        ioctl(fd, IOCTL_DELETE, &del);
+        ps_device_removed((uint32_t)handle, ioctl(fd, IOCTL_DELETE, &del) == 0);
         close(fd);
         return -ENOMEM;
     }
@@ -190,11 +190,14 @@ int ps_pad_rest(ps_pad *pad)
     return insert(pad);
 }
 
-// The pads removed lately (ps_pad_recently_removed): each its handle in the low half and the monotonic time in ms in the
-// high half, the latest 16, without a lock (any thread may remove a pad, and the probes link no pthread).
+// The devices removed lately (ps_removed_devices): each its handle in the low half and the monotonic time in ms in the
+// high half, the latest 16; and those whose delete failed, kept for the process's life (the latest 16). Without a lock:
+// any thread may remove a device, and the probes link no pthread.
 #define REMOVED_KEPT 16
 static _Atomic uint64_t removed[REMOVED_KEPT];
 static _Atomic unsigned removed_next;
+static _Atomic uint32_t undeleted[REMOVED_KEPT];
+static _Atomic unsigned undeleted_next;
 
 static uint32_t now_ms(void)
 {
@@ -203,13 +206,19 @@ static uint32_t now_ms(void)
     return (uint32_t)((uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u);
 }
 
-static void note_removed(int handle)
+void ps_device_removed(uint32_t handle, int deleted)
 {
+    if (!handle) return;
+    if (!deleted) {
+        const unsigned slot = atomic_fetch_add(&undeleted_next, 1u) % REMOVED_KEPT;
+        atomic_store(&undeleted[slot], handle);
+        return;
+    }
     const unsigned slot = atomic_fetch_add(&removed_next, 1u) % REMOVED_KEPT;
-    atomic_store(&removed[slot], ((uint64_t)now_ms() << 32) | (uint32_t)handle);
+    atomic_store(&removed[slot], ((uint64_t)now_ms() << 32) | handle);
 }
 
-int ps_pad_recently_removed(uint32_t *ids, int max, uint32_t within_ms)
+int ps_removed_devices(uint32_t *ids, int max, uint32_t within_ms)
 {
     if (!ids || max <= 0) return 0;
     const uint32_t now = now_ms();
@@ -218,6 +227,10 @@ int ps_pad_recently_removed(uint32_t *ids, int max, uint32_t within_ms)
         const uint64_t entry = atomic_load(&removed[i]);
         if (!entry || now - (uint32_t)(entry >> 32) > within_ms) continue;
         ids[count++] = (uint32_t)entry;
+    }
+    for (int i = 0; i < REMOVED_KEPT && count < max; i++) {
+        const uint32_t handle = atomic_load(&undeleted[i]);
+        if (handle) ids[count++] = handle;
     }
     return count;
 }
@@ -230,7 +243,7 @@ int ps_pad_remove(ps_pad *pad, int *neutral)
     if (neutral) *neutral = sent;
     struct { uint8_t op; uint8_t pad[7]; uint32_t handle; uint32_t pad2; } del = {5, {0}, (uint32_t)pad->handle, 0};
     if (ioctl(pad->fd, IOCTL_DELETE, &del) != 0) return errno ? -errno : -EIO;
-    note_removed(pad->handle);
+    ps_device_removed((uint32_t)pad->handle, 1);
     close(pad->fd);
     free(pad);
     return 0;
@@ -241,8 +254,9 @@ int ps_pad_close(ps_pad *pad)
     if (!pad) return 0;
     int rc = ps_pad_neutral(pad);
     struct { uint8_t op; uint8_t pad[7]; uint32_t handle; uint32_t pad2; } del = {5, {0}, (uint32_t)pad->handle, 0};
-    if (ioctl(pad->fd, IOCTL_DELETE, &del) != 0 && !rc) rc = errno ? -errno : -EIO;
-    note_removed(pad->handle);
+    const int deleted = ioctl(pad->fd, IOCTL_DELETE, &del) == 0;
+    if (!deleted && !rc) rc = errno ? -errno : -EIO;
+    ps_device_removed((uint32_t)pad->handle, deleted);
     close(pad->fd);
     free(pad);
     return rc;
