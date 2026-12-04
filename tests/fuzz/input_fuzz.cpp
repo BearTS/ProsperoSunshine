@@ -278,5 +278,70 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             if (!picked && !devset && (seat == 0 || seat == console.user)) FUZZ_CHECK(keeps);
         }
     }
+
+    // The console's controller table: a read gone by has fewer than 16 controllers, each once, with a real id; per profile
+    // it counts none of the host's own. Where it can't be gone by, every join is decided as before it; a controller at the
+    // console on a profile keeps everyone out of it.
+    {
+        const uint32_t users[] = {0x1ea2f4d9, 0x1ea2f4da, 0, 0xffffffffu};
+        std::vector<TableEntry> entries;
+        const size_t filled = in.ConsumeIntegralInRange<size_t>(0, 17);
+        for (size_t i = 0; i < filled; ++i) {
+            TableEntry entry;
+            entry.device = in.ConsumeBool() ? in.ConsumeIntegralInRange<uint64_t>(0, 4) : in.ConsumeIntegral<uint64_t>();
+            entry.type = in.ConsumeIntegralInRange<uint32_t>(0, 2);
+            entry.owner = users[in.ConsumeIntegralInRange<size_t>(0, 3)];
+            entry.owner_now = in.ConsumeBool() ? entry.owner : users[in.ConsumeIntegralInRange<size_t>(0, 3)];
+            entry.owner_rc = in.ConsumeBool() ? 0 : in.ConsumeIntegral<int>();
+            entries.push_back(entry);
+        }
+        const int count = in.ConsumeIntegralInRange<int>(-2, 18);
+        const ControllerTable table = controller_table(count, entries);
+        std::vector<uint64_t> own;
+        for (size_t i = 0, n = in.ConsumeIntegralInRange<size_t>(0, 3); i < n; ++i)
+            own.push_back(in.ConsumeIntegralInRange<uint64_t>(0, 4));
+        if (table.known()) {
+            FUZZ_CHECK(count >= 0 && count < controller_table_size && table.controllers.size() == static_cast<size_t>(count));
+            std::set<uint64_t> ids;
+            for (const auto &[device, owner] : table.controllers) {
+                FUZZ_CHECK(device != 0 && device != UINT64_MAX && ids.insert(device).second && owner != UINT32_MAX);
+                (void)owner;
+            }
+        } else {
+            FUZZ_CHECK(table.controllers.empty());
+        }
+        int total = 0;
+        for (const uint32_t user : users) {
+            const int on = controllers_at_console(table, user, own);
+            FUZZ_CHECK(table.known() ? on >= 0 : on == -1);
+            if (on > 0) total += on;
+            const Answer at = controller_at_console(table, user, own);
+            FUZZ_CHECK(at == (on < 0 ? Answer::unknown : on ? Answer::yes : Answer::no));
+        }
+        FUZZ_CHECK(total <= static_cast<int>(table.controllers.size()));
+
+        const ProfileUse use{in.ConsumeBool(), static_cast<Answer>(in.ConsumeIntegralInRange<int>(0, 2)), in.ConsumeBool(),
+                             in.ConsumeBool(), static_cast<Answer>(in.ConsumeIntegralInRange<int>(0, 2))};
+        for (const bool card : {false, true}) {
+            const JoinBlock block = join_block(use, card);
+            if (use.at_console == Answer::unknown) {
+                JoinBlock before = JoinBlock::none;
+                if (use.held_by_host)
+                    before = JoinBlock::held;
+                else if (use.signed_in == Answer::unknown)
+                    before = JoinBlock::unknown;
+                else if (use.signed_in == Answer::yes && (!use.host_signed_in || (card && use.for_other_device)))
+                    before = JoinBlock::signed_in_elsewhere;
+                FUZZ_CHECK(block == before);
+            }
+            if (use.at_console == Answer::yes) FUZZ_CHECK(block != JoinBlock::none);
+            if (block == JoinBlock::at_console) FUZZ_CHECK(use.at_console == Answer::yes);
+            // Where the table shows no controller on it, only another device's claim keeps a card out.
+            if (use.at_console == Answer::no && block == JoinBlock::signed_in_elsewhere)
+                FUZZ_CHECK(card && use.for_other_device && use.signed_in == Answer::yes);
+        }
+        // A card is never freer than a list.
+        if (join_block(use) != JoinBlock::none) FUZZ_CHECK(join_block(use, true) == join_block(use));
+    }
     return 0;
 }

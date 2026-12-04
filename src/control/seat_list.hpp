@@ -6,6 +6,7 @@
 // Portable (tests/seat_list_test.cpp).
 #pragma once
 #include "control/device_profiles.hpp"
+#include "input/profile_rules.hpp"
 #include <string>
 #include <vector>
 
@@ -42,6 +43,9 @@ struct ProfileFacts {
     // device it doesn't know (profile_rules.hpp, HostProfiles::for_other_device). Not on the SEATS line.
     std::string host_for;
     long long sign_out_in = -1;  // seconds until the host looks at signing it out; -1 when it isn't about to
+    // The controllers on it that aren't the host's (a DualSense in the room, the tools' pad), by the console's controller
+    // table (profile_rules.hpp, controllers_at_console); -1 while the table can't be read.
+    int controllers = -1;
 };
 
 struct SeatFacts {
@@ -54,6 +58,21 @@ struct SeatFacts {
 // one held for another as in use (join_block), so its badge does too.
 inline bool held_for_other_device(const ProfileFacts &profile, const std::string &uuid) {
     return profile.host == ProfileFacts::Host::signed_in && (uuid.empty() || profile.host_for != uuid);
+}
+
+// Whether a profile's card says "Spectator only" for this device (its uuid): what its first controller would find
+// (prospero::join_block for a card, in add_pad). other_device_plays: a controller of another device plays as it
+// (plays_as). A controller at the console on it makes it in use; without one, a profile someone signed in at the console
+// is free. Where the console's controller table can't be read, one signed in by someone other than the host is in use,
+// and while the console doesn't say whether it is signed in, so is every one.
+inline bool card_busy(const ProfileFacts &profile, const std::string &uuid, bool other_device_plays) {
+    ProfileUse use;
+    use.held_by_host = other_device_plays;
+    use.signed_in = profile.signed_in < 0 ? Answer::unknown : profile.signed_in ? Answer::yes : Answer::no;
+    use.host_signed_in = profile.host != ProfileFacts::Host::none;
+    use.for_other_device = held_for_other_device(profile, uuid);
+    use.at_console = profile.controllers < 0 ? Answer::unknown : profile.controllers ? Answer::yes : Answer::no;
+    return join_block(use, true) != JoinBlock::none;
 }
 
 // The profile a controller plays as, 0 when nobody can tell: what the console's bus says, or else where the host seated
@@ -103,12 +122,19 @@ inline std::string pad_line(const PadFacts &pad) {
            " problem=" + (problem.empty() ? "-" : problem);
 }
 
-// "profile id=<id> signed_in=<1|0|-> front=<0|1> host=<signed|kept|-> sign_out_in=<seconds|->": SEATS, after "OK ".
+// "profile id=<id> signed_in=<1|0|-> front=<0|1> host=<signed|kept|-> sign_out_in=<seconds|-> controllers=<n|->": SEATS,
+// after "OK ". controllers: those on it that aren't the host's, "-" while the console's controller table can't be read.
 inline std::string profile_line(const ProfileFacts &profile) {
     return "profile id=" + format_user_id(profile.id) + " signed_in=" +
-           (profile.signed_in < 0 ? "-" : profile.signed_in ? "1" : "0") + " front=" + (profile.front ? "1" : "0") + " host=" +
-           (profile.host == ProfileFacts::Host::signed_in ? "signed" : profile.host == ProfileFacts::Host::kept ? "kept" : "-") +
-           " sign_out_in=" + seat_detail::seconds(profile.sign_out_in);
+           (profile.signed_in < 0 ? "-"
+            : profile.signed_in   ? "1"
+                                  : "0") +
+           " front=" + (profile.front ? "1" : "0") + " host=" +
+           (profile.host == ProfileFacts::Host::signed_in ? "signed"
+            : profile.host == ProfileFacts::Host::kept    ? "kept"
+                                                          : "-") +
+           " sign_out_in=" + seat_detail::seconds(profile.sign_out_in) +
+           " controllers=" + (profile.controllers < 0 ? std::string("-") : std::to_string(profile.controllers));
 }
 
 // The whole answer: the controllers by slot, then the profiles in the order given, then END.

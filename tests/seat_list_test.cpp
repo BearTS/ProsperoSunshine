@@ -85,16 +85,19 @@ int main() {
 
     ProfileFacts profile;
     profile.id = 0x1b1d9381;
-    assert(profile_line(profile) == "profile id=1b1d9381 signed_in=- front=0 host=- sign_out_in=-");
+    assert(profile_line(profile) == "profile id=1b1d9381 signed_in=- front=0 host=- sign_out_in=- controllers=-");
     profile.signed_in = 1;
     profile.front = true;
     profile.host = ProfileFacts::Host::kept;
-    assert(profile_line(profile) == "profile id=1b1d9381 signed_in=1 front=1 host=kept sign_out_in=-");
+    assert(profile_line(profile) == "profile id=1b1d9381 signed_in=1 front=1 host=kept sign_out_in=- controllers=-");
     profile.signed_in = 0;
     profile.front = false;
     profile.host = ProfileFacts::Host::signed_in;
     profile.sign_out_in = 31;
-    assert(profile_line(profile) == "profile id=1b1d9381 signed_in=0 front=0 host=signed sign_out_in=31");
+    profile.controllers = 0;
+    assert(profile_line(profile) == "profile id=1b1d9381 signed_in=0 front=0 host=signed sign_out_in=31 controllers=0");
+    profile.controllers = 2;
+    assert(profile_line(profile).ends_with(" sign_out_in=31 controllers=2"));
 
     // Held for another device only while signed (its grace), for another or no known device; a kept one is nobody's.
     {
@@ -112,6 +115,39 @@ int main() {
         assert(!held_for_other_device(held, "UUID-B"));
     }
 
+    // A card's "Spectator only" (card_busy) goes as its first controller's join_block.
+    {
+        ProfileFacts card;
+        card.signed_in = 1;  // signed in at the console, not by the host
+        // The controller table can't be read: in use, as before.
+        assert(card_busy(card, "UUID-A", false));
+        // It can: a controller at the console on it makes it in use, none leaves it free.
+        card.controllers = 1;
+        assert(card_busy(card, "UUID-A", false));
+        card.controllers = 0;
+        assert(!card_busy(card, "UUID-A", false));
+        // Another device's controller of the host plays as it.
+        assert(card_busy(card, "UUID-A", true));
+        // Held for another device in its grace: in use for this one, free for that one.
+        card.host = ProfileFacts::Host::signed_in;
+        card.host_for = "UUID-B";
+        assert(card_busy(card, "UUID-A", false) && !card_busy(card, "UUID-B", false));
+        // Kept: nobody's, free while no controller at the console is on it.
+        card.host = ProfileFacts::Host::kept;
+        card.host_for.clear();
+        assert(!card_busy(card, "UUID-A", false));
+        card.controllers = 1;
+        assert(card_busy(card, "UUID-A", false));
+        // Not signed in: free; the console didn't say: in use.
+        ProfileFacts off;
+        off.signed_in = 0;
+        assert(!card_busy(off, "UUID-A", false));
+        off.controllers = 0;
+        assert(!card_busy(off, "UUID-A", false));
+        off.signed_in = -1;
+        assert(card_busy(off, "UUID-A", false));
+    }
+
     assert(seats_answer({}) == "END");
     const std::string answer = seats_answer({{host, seated}, {profile}});
     assert(answer == "OK " + pad_line(host) + "\nOK " + pad_line(seated) + "\nOK " + profile_line(profile) + "\nEND");
@@ -124,6 +160,7 @@ int main() {
     assert(seats.pads[0].at("menu_buttons") == "1" && seats.pads[1].at("menu_buttons") == "0");
     assert(seats.pads[1].at("seat") == "1b1d9382" && seats.pads[1].at("bus") == "1b1d9381" && seats.pads[1].at("waits") == "1");
     assert(seats.profiles[0].at("id") == "1b1d9381" && seats.profiles[0].at("host") == "signed" && seats.profiles[0].at("sign_out_in") == "31");
+    assert(seats.profiles[0].at("controllers") == "2");
     // A line of neither kind is left out.
     assert(web::seats({"something else", "pad", "profile"}).pads.empty());
     assert(web::seats({"something else", "pad", "profile"}).profiles.empty());

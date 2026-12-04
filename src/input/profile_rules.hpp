@@ -22,6 +22,110 @@ namespace prospero {
 // signed in or out on a guess.
 enum class Answer { no, yes, unknown };
 
+// --- Controllers at the console ---
+
+// The console's controller table (profile_seat.h, ps_controller_table): every controller on the system bus with the
+// profile it is given to, a DualSense in the room as much as the host's own pads and the tools' RemoteEye pad. A profile
+// with a controller on it that isn't the host's is in use: a stream's controller bound to it beside that one may take it
+// away (a DualSense was disconnected so before the host bound its pads, docs/status-archive.md), and in a game only one
+// of them reaches the app. One signed in without a controller on it is free. Found by a contributor's probe
+// (src/probes/pad_profile_census): measured on 10.20 (PS5 Pro, DualSense controllers) and on 13.00 (standard PS5, the
+// tools' pad standing in for a DualSense).
+
+// One controller as read: what the table said, and what the device said of its owner right after.
+struct TableEntry {
+    uint64_t device = 0;
+    uint32_t type = 0;       // 1 for a controller
+    uint32_t owner = 0;      // 0 or 0xffffffff for none
+    uint32_t owner_now = 0;  // the device's own answer
+    int owner_rc = 0;        // 0 when the device answered
+};
+
+// The table holds 16 at most: with 16 in it, more may not have fit.
+constexpr int controller_table_size = 16;
+
+// Why a read of the table can't be gone by (none: it can). Then every decision is made as before the table: a profile
+// counts by whether it is signed in.
+//   unread         the call failed, or the table is off (libSceMbus not up, or a firmware whose call didn't match)
+//   full           16 or more controllers: some may be missing
+//   bad_id         an id of 0 or all ones
+//   twice          an id twice
+//   other_type     a device that isn't a controller
+//   owner_unknown  the device didn't say whose it is (gone in between, most likely)
+//   owner_changed  it said another profile than the table: it was moving
+enum class TableGap { none, unread, full, bad_id, twice, other_type, owner_unknown, owner_changed };
+
+inline const char *table_gap_name(TableGap gap) {
+    switch (gap) {
+    case TableGap::none: return "none";
+    case TableGap::unread: return "unread";
+    case TableGap::full: return "full";
+    case TableGap::bad_id: return "bad id";
+    case TableGap::twice: return "id twice";
+    case TableGap::other_type: return "other type";
+    case TableGap::owner_unknown: return "owner unknown";
+    case TableGap::owner_changed: return "owner changed";
+    }
+    return "unread";
+}
+
+// One read as a decision goes by: the controllers and the profile each is given to (0 for none).
+struct ControllerTable {
+    TableGap gap = TableGap::unread;
+    std::vector<std::pair<uint64_t, uint32_t>> controllers;
+    bool known() const { return gap == TableGap::none; }
+};
+
+// count: what the call returned (< 0: unread). entries: those it filled, count of them unless it gave more than fit.
+inline ControllerTable controller_table(int count, const std::vector<TableEntry> &entries) {
+    ControllerTable table;
+    if (count < 0) return table;
+    if (count >= controller_table_size || static_cast<std::size_t>(count) > entries.size()) {
+        table.gap = TableGap::full;
+        return table;
+    }
+    std::vector<std::pair<uint64_t, uint32_t>> found;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(count); ++i) {
+        const TableEntry &entry = entries[i];
+        auto gap = TableGap::none;
+        if (!entry.device || entry.device == UINT64_MAX)
+            gap = TableGap::bad_id;
+        else if (std::any_of(found.begin(), found.end(), [&](const auto &seen) { return seen.first == entry.device; }))
+            gap = TableGap::twice;
+        else if (entry.type != 1)
+            gap = TableGap::other_type;
+        else if (entry.owner_rc != 0)
+            gap = TableGap::owner_unknown;
+        else if (entry.owner_now != entry.owner)
+            gap = TableGap::owner_changed;
+        if (gap != TableGap::none) {
+            table.gap = gap;
+            return table;
+        }
+        found.emplace_back(entry.device, entry.owner == UINT32_MAX ? 0 : entry.owner);
+    }
+    table.gap = TableGap::none;
+    table.controllers = std::move(found);
+    return table;
+}
+
+// The controllers on the profile that aren't the host's own, -1 while the table can't be gone by. own: the bus ids of the
+// host's controllers, of every device: who plays on those the host knows itself (ProfileUse::held_by_host), and a
+// device's own don't keep it out (a quick reconnect keeps its pad).
+inline int controllers_at_console(const ControllerTable &table, uint32_t user, const std::vector<uint64_t> &own) {
+    if (!table.known()) return -1;
+    if (!user) return 0;
+    int count = 0;
+    for (const auto &[device, owner] : table.controllers)
+        if (owner == user && std::find(own.begin(), own.end(), device) == own.end()) ++count;
+    return count;
+}
+
+inline Answer controller_at_console(const ControllerTable &table, uint32_t user, const std::vector<uint64_t> &own) {
+    const int count = controllers_at_console(table, user, own);
+    return count < 0 ? Answer::unknown : count ? Answer::yes : Answer::no;
+}
+
 // --- Joining a profile ---
 
 // What the host knows of a profile when a controller of a device with its own profiles looks for one to join.
@@ -30,6 +134,7 @@ struct ProfileUse {
     Answer signed_in = Answer::unknown;  // on the console
     bool host_signed_in = false;         // the host signed it in itself, so it knows who plays as it
     bool for_other_device = false;       // ... for another device, which may come back to it (HostProfiles::for_other_device)
+    Answer at_console = Answer::unknown;  // a controller that isn't the host's is on it (controller_at_console)
 };
 
 // A controller of the host's that the console seated, not the host (one added unbound while libSceMbus wasn't up,
@@ -39,21 +144,26 @@ struct ProfileUse {
 // such a controller was added, and its keys then go to its device's own keyboard, seated where it plays.
 inline bool unseated_pad_holds(bool same_device, bool for_own_kbm) { return !(same_device && for_own_kbm); }
 
-// Why a controller can't join a profile now; none when it can.
-enum class JoinBlock { none, held, signed_in_elsewhere, unknown };
+// Why a controller can't join a profile now; none when it can. at_console: a controller that isn't the host's is on it.
+enum class JoinBlock { none, held, signed_in_elsewhere, at_console, unknown };
 
-// A profile someone else signed in may have a controller in the room, and binding another controller to it takes that one
-// away. While the console doesn't say whether it is signed in, nothing is risked. card: the controller's stream was started
-// for this profile in Moonlight (JoinPlan::Kind::card), which any device that may play as it can do. A profile the host
-// signed in and still holds for another device (in its sign_out_grace) is that device's to come back to, and the host
-// doesn't see a controller in the room taking it meanwhile: for a card it counts as signed in elsewhere. One the host kept
-// because it was in front is held for no device: any device that may play as it joins it, from a card too, as a device
-// with a list did before cards. A device with a list joins a held one as before (it was one of the profiles the owner gave
-// that device).
+// A profile with a controller at the console on it is in use (controller_at_console): binding another controller to it
+// may take it from that one. Where the console's controller table says so, that is all: one someone signed in at the
+// console without a controller on it is free, and the host joins it as it is (it doesn't sign it in, and never signs it
+// out: HostProfiles knows only those it signed in). Where the table can't be read, a profile someone else signed in may
+// have a controller in the room, and counts as in use. While the console doesn't say whether it is signed in, nothing is
+// risked. card: the controller's stream was started for this profile in Moonlight (JoinPlan::Kind::card), which any
+// device that may play as it can do. A profile the host signed in and still holds for another device (in its
+// sign_out_grace) is that device's to come back to: for a card it counts as signed in elsewhere. One the host kept because
+// it was in front is held for no device: any device that may play as it joins it, from a card too, as a device with a list
+// did before cards. A device with a list joins a held one as before (it was one of the profiles the owner gave that
+// device).
 inline JoinBlock join_block(const ProfileUse &use, bool card = false) {
     if (use.held_by_host) return JoinBlock::held;
     if (use.signed_in == Answer::unknown) return JoinBlock::unknown;
-    if (use.signed_in == Answer::yes && (!use.host_signed_in || (card && use.for_other_device)))
+    if (use.at_console == Answer::yes) return JoinBlock::at_console;
+    if (use.signed_in == Answer::yes && card && use.for_other_device) return JoinBlock::signed_in_elsewhere;
+    if (use.signed_in == Answer::yes && !use.host_signed_in && use.at_console == Answer::unknown)
         return JoinBlock::signed_in_elsewhere;
     return JoinBlock::none;
 }
@@ -75,7 +185,8 @@ inline std::vector<uint32_t> join_order(const ProfileSet &set, uint32_t last) {
 // the console's own question, "Who's using this controller?": whoever answers it can pick a profile in use, and the
 // console then takes it from the controller playing as it (the login manager disconnects that one, seen on 10.20).
 //   card          the stream's first controller plays as the picked profile or not at all: while someone else has it,
-//                 the stream only watches (join_block with card: held or signed_in_elsewhere).
+//                 the stream only watches (join_block with card: held or signed_in_elsewhere), and while a controller at
+//                 the console is on it (at_console) its controller watches until a press finds it free.
 //   list          the next of the device's own profiles that is free (join_order): a stream started from a game, a
 //                 further controller, a picked profile the device no longer has, or a controller whose player switched
 //                 profile in this stream (it comes back where it switched to, as before cards).
