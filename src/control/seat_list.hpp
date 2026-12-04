@@ -17,7 +17,8 @@ struct PadFacts {
     int nr = 0;
     std::string uuid;  // its paired device; empty when the host doesn't know it
     // on: a virtual controller is on the console. announced: its client named it, it is added at its first use.
-    // watching: its device has no profile for it now (none, all taken, or signed in on the console by someone else).
+    // watching: its device has no profile for it now (none, all taken, a controller at the console on it, or signed in on
+    // the console by someone else where the console's controller table can't be read).
     // released: taken off the console from the web page, it is added again at its next use.
     enum class State { on, announced, watching, released } state = State::on;
     bool host = false;      // it holds the host's role (pad_roles.hpp)

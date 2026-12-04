@@ -214,6 +214,13 @@ void set_motors(input_raw_t &input, int nr, uint8_t large, uint8_t small);
 void set_triggers(input_raw_t &input, int nr, const prospero::TriggerBlock &block);
 void removed_device();
 void settle_bus();
+// Held from a device's add to its bind (open_seated, add_kbm_device), and around each read of the console's controller
+// table (read_controller_table), on any thread: a read for the cards or SEATS on a web thread never comes between an add
+// and its bind, which has to answer within prospero::seat_in_time. Taken after input.mutex where both are held.
+extern std::mutex seat_mutex;
+// controller_table= as the log last said it: 1 ready, 0 unsupported, -1 down (input() at the start, then
+// read_controller_table once libSceMbus came up later).
+extern std::atomic<int> controller_table_told;
 extern std::mutex live_input_mutex;
 extern input_raw_t *live_input;
 

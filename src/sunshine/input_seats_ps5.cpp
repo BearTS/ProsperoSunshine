@@ -6,6 +6,7 @@
 #include "control/device_profiles.hpp"
 #include "input/gamepad_map.hpp"
 #include "input/profile_rules.hpp"
+#include "platform/ps5/diag.h"
 #include "platform/ps5/pad.h"
 #include "platform/ps5/profile_seat.h"
 #include "platform/ps5/title_launch.h"
@@ -147,9 +148,22 @@ constexpr uint32_t removed_pads_ms = 2000;
 // The console's controller table, read once (profile_seat.h, prospero::controller_table); us: how long that took.
 prospero::ControllerTable read_controller_table(long long &us) {
     ps_bus_controller found[PS_CONTROLLER_TABLE_SIZE];
-    const auto start = std::chrono::steady_clock::now();
-    const int count = ps_controller_table(found, PS_CONTROLLER_TABLE_SIZE);
-    us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+    int count = 0;
+    {
+        std::lock_guard seating(seat_mutex);  // not between a device's add and its bind
+        const auto start = std::chrono::steady_clock::now();
+        count = ps_controller_table(found, PS_CONTROLLER_TABLE_SIZE);
+        us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+    }
+    // The start said down, and libSceMbus came up since: said once, in sunshine.log and host_diag.log.
+    if (controller_table_told.load() < 0) {
+        const int state = ps_controller_table_ready();
+        if (state >= 0 && controller_table_told.exchange(state) < 0) {
+            BOOST_LOG(info) << "PS5 input: controller_table="sv << (state ? "ready"sv : "unsupported"sv)
+                            << ", libSceMbus came up after the start"sv;
+            ps_diag_log("ProsperoSunshine: host controller_table=%s\n", state ? "ready" : "unsupported");
+        }
+    }
     std::vector<prospero::TableEntry> entries;
     for (int i = 0; i < std::clamp(count, 0, PS_CONTROLLER_TABLE_SIZE); ++i)
         entries.push_back({found[i].device, found[i].type, found[i].owner, found[i].owner_now, found[i].owner_rc});
@@ -255,6 +269,7 @@ struct seated_t {
 seated_t open_seated(uint32_t user, ps_pad *&pad) {
     using std::chrono::duration_cast, std::chrono::microseconds, std::chrono::steady_clock;
     settle_bus();
+    std::lock_guard seating(seat_mutex);  // no read of the controller table between the add and the bind
     const auto start = steady_clock::now();
     if (const int rc = ps_pad_open(user, &pad); rc) {
         pad = nullptr;
@@ -702,6 +717,12 @@ void close_welcome(input_raw_t &input) {
     }
     if (now < input.welcome_check) return;
     input.welcome_check = now + 250ms;
+    // A game started for a profile someone signed in at the console (sign_in_for_launch) is looked at for the welcome
+    // screen like any other, and then forgotten: sign_out_due, which forgets the others, never looks at such a profile.
+    std::erase_if(input.launched, [&](const auto &l) {
+        if (input.host_profiles.knows(l.first)) return false;
+        return std::any_of(input.welcome.begin(), input.welcome.end(), [&](const auto &w) { return w.seat == l.first && w.done; });
+    });
     for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
         auto &welcome = input.welcome[nr];
         if (!input.pads[nr] || !input.seat[nr]) {

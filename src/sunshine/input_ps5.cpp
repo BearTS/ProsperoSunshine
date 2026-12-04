@@ -367,6 +367,9 @@ static void poll_haptics(std::stop_token stop, input_raw_t *input) {
 constexpr auto bus_settle = 250ms;
 static std::atomic<std::chrono::steady_clock::rep> last_removal{0};  // steady_clock ticks; 0 while nothing was removed
 
+std::mutex seat_mutex;
+std::atomic<int> controller_table_told{-1};
+
 void removed_device() {
     last_removal = std::chrono::steady_clock::now().time_since_epoch().count();
 }
@@ -446,6 +449,7 @@ input_t input() {
                             ? ": its call doesn't match on this firmware; a profile signed in by someone else counts as in use"sv
                             : ": libSceMbus isn't up yet; until it is, a profile signed in by someone else counts as in use"sv);
     ps_diag_log("ProsperoSunshine: host controller_table=%s\n", table_state);
+    controller_table_told = table;
     // The app's "PS for all players" (off by default). Sunshine doesn't know the key and leaves it alone.
     const auto settings = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
     const auto all = settings.find("ps_button_all_players");

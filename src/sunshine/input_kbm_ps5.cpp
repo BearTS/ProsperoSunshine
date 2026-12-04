@@ -266,6 +266,9 @@ static Device *add_kbm_device(input_raw_t &input, kbm_t &kbm, Device *&device, u
     if (kbm.user && !kbm_sign_in(input, kbm)) return nullptr;
     for (int round = 0; round < 2; ++round) {
         if (kbm.user) settle_bus();
+        // No read of the console's controller table between the add and the bind (seat_mutex).
+        std::unique_lock seating(seat_mutex, std::defer_lock);
+        if (kbm.user) seating.lock();
         if (const int rc = open(kbm.user ? kbm.user : input.user, &device); rc) {
             BOOST_LOG(error) << "PS5 virtual "sv << what << " failed: "sv << rc;
             device = nullptr;
@@ -273,6 +276,7 @@ static Device *add_kbm_device(input_raw_t &input, kbm_t &kbm, Device *&device, u
             return nullptr;
         }
         const auto seated = kbm.user ? seat_kbm_device(id(device), kbm.user, what, type, bus) : kbm_seat_t::ok;
+        if (seating.owns_lock()) seating.unlock();
         if (seated == kbm_seat_t::ok) {
             BOOST_LOG(info) << "PS5 virtual "sv << what << " attached"sv << (kbm.user ? " in its device's profile"sv : ""sv);
             std::this_thread::sleep_for(device_settle);
