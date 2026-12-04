@@ -15,7 +15,8 @@
 //       --gfe 3.23.0.74 --codec-mode 1 --out out/moonlight-test.h264 \
 //       [--duration 20] [--bitrate 6000] [--audio-out file.s16] [--no-encryption]
 //       [--timing-log file.csv] [--ui-ticks N [--tick-interval-ms 1500] [--tick-hold-ms 120]
-//       [--tick-kind dpad|ps|back] [--tick-seq right,cross,...] [--tick-start S]] [--no-script] [--hevc] [--hevc10] [--surround 51|71]
+//       [--tick-kind dpad|ps|back] [--tick-seq right,cross,...] [--tick-start S]] [--tick-plan] [--no-script] [--hevc] [--hevc10]
+//       [--surround 51|71]
 //       [--touch-motion] [--kbm-seq step,step,... [--tick-start S] [--tick-interval-ms N] [--tick-hold-ms N]]
 //       [--packet-size N] [--rfi]
 //
@@ -24,6 +25,10 @@
 // --timing-log writes one CSV line per video frame / audio packet / input press on a common monotonic microsecond
 // clock, --ui-ticks presses D-pad RIGHT/LEFT (or the PS button, or Select) N times after the startup input, --no-script skips
 // the scripted startup input (see tools/moonlight/av_sync.py, README).
+// --tick-seq runs steps in turn, each a tick: buttons joined by '+' with an optional :<ms> hold (up+triangle:2500),
+// wait:<ms>, keep:<buttons> (held under the later steps) and drop:<buttons>; names in step_names[], sticks lx+ .. ry-
+// (full deflection, + is right and up), l2 and r2 (full trigger). Without --ui-ticks each step runs once.
+// --tick-plan prints the parsed steps with their times and exits without connecting.
 // --kbm-seq sends keyboard and mouse events, one step per tick interval from --tick-start on: key:VK (press, hold, release),
 // down:VK, up:VK (VK in hex, Windows virtual-key codes), move:DX:DY (in ten reports), click:N (Sunshine's button number),
 // mdown:N and mup:N (a mouse button held, as down: holds a key: for a client that ends while something is held),
@@ -66,7 +71,8 @@ static uint64_t now_ms(void) {
 //   H,<t0_us>                                     first line: client time zero (all other times are absolute)
 //   V,<frame_number>,<idr 0|1>,<arrival_us>,<presentationTimeUs>,<bytes>
 //   A,<packet_index>,<arrival_us>,<rms 0..1>,<peak 0..1>
-//   P,<tick_index>,<action>,<sent_us>             action: right|left|ps  (press sent), release_* (release sent)
+//   P,<tick_index>,<action>,<sent_us>             action: right|left|ps or a --tick-seq step (press or keep sent),
+//                                                 release_* (release or drop sent); a wait: sends nothing and has no line
 static FILE *g_timing = NULL;
 static pthread_mutex_t g_timing_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -385,6 +391,161 @@ static int kbm_step(const char *step, int hold_ms) {
 // The pads present, sent with every controller event: Sunshine drops a pad that is missing from it.
 static short pad_mask = 0x1;
 
+// ---------------------------------------------------------------- --tick-seq steps
+//
+// A step is buttons joined by '+' with an optional ":<ms>" hold (up+triangle:2500), wait:<ms> (nothing new is sent for
+// that long), keep:<buttons> (held from now on, under every later step, until drop:<buttons>). Sticks and triggers are
+// names too: lx+ is the left stick fully right, ly+ fully up (Moonlight's +Y is up), l2/r2 the full trigger.
+enum { STEP_PRESS, STEP_WAIT, STEP_KEEP, STEP_DROP };
+enum { AX_LT, AX_RT, AX_LX, AX_LY, AX_RX, AX_RY, AX_N };
+
+// What a pad sends: the buttons, and a value for each analog axis whose bit is in mask (the others are 0).
+typedef struct {
+  int buttons, mask;
+  int axis[AX_N];
+} pad_input;
+
+typedef struct {
+  int kind, hold_ms;  // hold_ms: a press's own hold (0: --tick-hold-ms), a wait's length
+  pad_input in;
+  const char *name;  // the step as written, for the logs
+} tick_step;
+
+static const struct { const char *name; int flag, axis, value; } step_names[] = {
+  {"right", RIGHT_FLAG, -1, 0}, {"left", LEFT_FLAG, -1, 0}, {"up", UP_FLAG, -1, 0}, {"down", DOWN_FLAG, -1, 0},
+  {"cross", A_FLAG, -1, 0}, {"circle", B_FLAG, -1, 0}, {"square", X_FLAG, -1, 0}, {"triangle", Y_FLAG, -1, 0},
+  {"l1", LB_FLAG, -1, 0}, {"r1", RB_FLAG, -1, 0}, {"l3", LS_CLK_FLAG, -1, 0}, {"r3", RS_CLK_FLAG, -1, 0},
+  {"options", PLAY_FLAG, -1, 0}, {"create", BACK_FLAG, -1, 0}, {"ps", SPECIAL_FLAG, -1, 0},
+  {"touchpad", TOUCHPAD_FLAG, -1, 0}, {"l2", 0, AX_LT, 255}, {"r2", 0, AX_RT, 255},
+  {"lx+", 0, AX_LX, 32767}, {"lx-", 0, AX_LX, -32768}, {"ly+", 0, AX_LY, 32767}, {"ly-", 0, AX_LY, -32768},
+  {"rx+", 0, AX_RX, 32767}, {"rx-", 0, AX_RX, -32768}, {"ry+", 0, AX_RY, 32767}, {"ry-", 0, AX_RY, -32768}};
+
+// A whole decimal number in 1..600000 (ten minutes), nothing after it.
+static int parse_ms(const char *s) {
+  char *end;
+  long v = strtol(s, &end, 10);
+  return *s >= '0' && *s <= '9' && !*end && v >= 1 && v <= 600000 ? (int) v : -1;
+}
+
+// Buttons joined by '+'. A name ends at a '+' or the end, longest name first, so lx+ and up+lx+ and lx++up all work.
+static int parse_chord(const char *s, pad_input *in) {
+  memset(in, 0, sizeof *in);
+  if (!*s) return -1;
+  while (*s) {
+    size_t best = 0, best_len = 0;
+    for (size_t i = 0; i < sizeof step_names / sizeof step_names[0]; i++) {
+      size_t n = strlen(step_names[i].name);
+      if (n > best_len && !strncmp(s, step_names[i].name, n) && (s[n] == '+' || !s[n])) best = i, best_len = n;
+    }
+    if (!best_len) return -1;
+    if (step_names[best].axis < 0) {
+      in->buttons |= step_names[best].flag;
+    } else {
+      in->mask |= 1 << step_names[best].axis;
+      in->axis[step_names[best].axis] = step_names[best].value;
+    }
+    s += best_len;
+    if (*s == '+' && !*++s) return -1;  // a '+' with nothing after it
+  }
+  return 0;
+}
+
+// Parses one step in place (t stays the step's name). 0 on success.
+static int parse_step(char *t, tick_step *st) {
+  memset(st, 0, sizeof *st);
+  st->name = t;
+  if (!strncmp(t, "wait:", 5)) {
+    st->kind = STEP_WAIT;
+    st->hold_ms = parse_ms(t + 5);
+    return st->hold_ms > 0 ? 0 : -1;
+  }
+  const char *chord = t;
+  if (!strncmp(t, "keep:", 5) || !strncmp(t, "drop:", 5)) {
+    st->kind = t[0] == 'k' ? STEP_KEEP : STEP_DROP;
+    chord = t + 5;
+    if (strchr(chord, ':')) return -1;  // kept until dropped: no hold of its own
+    return parse_chord(chord, &st->in);
+  }
+  st->kind = STEP_PRESS;
+  char buf[96];
+  const char *colon = strchr(t, ':');
+  if (colon) {
+    if ((size_t) (colon - t) >= sizeof buf) return -1;
+    memcpy(buf, t, (size_t) (colon - t));
+    buf[colon - t] = 0;
+    chord = buf;
+    if ((st->hold_ms = parse_ms(colon + 1)) < 0) return -1;
+  }
+  return parse_chord(chord, &st->in);
+}
+
+// What the pad sends: the kept input with a step's input on top (a step's axis wins over a kept one).
+static pad_input combine(const pad_input *kept, const pad_input *step) {
+  pad_input out = *kept;
+  out.buttons |= step->buttons;
+  for (int a = 0; a < AX_N; a++) {
+    if (step->mask & (1 << a)) out.axis[a] = step->axis[a];
+  }
+  out.mask |= step->mask;
+  return out;
+}
+
+static void keep_or_drop(pad_input *kept, const tick_step *st) {
+  if (st->kind == STEP_KEEP) {
+    *kept = combine(kept, &st->in);
+    return;
+  }
+  kept->buttons &= ~st->in.buttons;
+  kept->mask &= ~st->in.mask;
+  for (int a = 0; a < AX_N; a++) {
+    if (st->in.mask & (1 << a)) kept->axis[a] = 0;
+  }
+}
+
+static int send_pad(int pad, const pad_input *in) {
+  return LiSendMultiControllerEvent((short) pad, pad_mask, in->buttons, (unsigned char) in->axis[AX_LT],
+                                    (unsigned char) in->axis[AX_RT], (short) in->axis[AX_LX], (short) in->axis[AX_LY],
+                                    (short) in->axis[AX_RX], (short) in->axis[AX_RY]);
+}
+
+static void describe(const pad_input *in, char *out, size_t size) {
+  snprintf(out, size, "buttons=0x%x lt=%d rt=%d lx=%d ly=%d rx=%d ry=%d", (unsigned) in->buttons, in->axis[AX_LT],
+           in->axis[AX_RT], in->axis[AX_LX], in->axis[AX_LY], in->axis[AX_RX], in->axis[AX_RY]);
+}
+
+// The gap from a press step's release to the next step: the press-to-press interval of a step held --tick-hold-ms.
+static int step_gap_ms(int interval_ms, int hold_ms) { return interval_ms > hold_ms ? interval_ms - hold_ms : 1; }
+
+// --tick-plan: the ticks as they will run, in ms after --tick-start, without connecting.
+static void print_plan(const tick_step *steps, int n, int ticks, int interval_ms, int hold_ms, double start_s) {
+  pad_input kept;
+  memset(&kept, 0, sizeof kept);
+  long t = 0;
+  char what[160];
+  printf("tick plan: %d ticks from %.1f s, %d steps, gap after a press step %d ms\n", ticks, start_s, n,
+         step_gap_ms(interval_ms, hold_ms));
+  for (int i = 0; i < ticks; i++) {
+    const tick_step *st = &steps[i % n];
+    if (st->kind == STEP_WAIT) {
+      printf("%8ld ms  tick %d  %s: nothing new for %d ms\n", t, i, st->name, st->hold_ms);
+      t += st->hold_ms;
+    } else if (st->kind == STEP_PRESS) {
+      const int hold = st->hold_ms ? st->hold_ms : hold_ms;
+      pad_input in = combine(&kept, &st->in);
+      describe(&in, what, sizeof what);
+      printf("%8ld ms  tick %d  %s press: %s\n", t, i, st->name, what);
+      t += hold;
+      describe(&kept, what, sizeof what);
+      printf("%8ld ms  tick %d  %s release: %s\n", t, i, st->name, what);
+      t += step_gap_ms(interval_ms, hold_ms);
+    } else {
+      keep_or_drop(&kept, st);
+      describe(&kept, what, sizeof what);
+      printf("%8ld ms  tick %d  %s: %s\n", t, i, st->name, what);
+    }
+  }
+}
+
 static void pad_event(int buttons, int lt, int rt, int lx, int ly, int rx, int ry, const char *what) {
   int r = LiSendMultiControllerEvent(0, pad_mask, buttons, (unsigned char) lt, (unsigned char) rt, (short) lx,
                                      (short) ly, (short) rx, (short) ry);
@@ -436,6 +597,7 @@ int main(int argc, char **argv) {
   int tick_pad = 0;  // --tick-pad N: the UI ticks come from controller N (with --pads above N)
   int packet_size = 1024;  // --packet-size N: video packet payload; Moonlight asks 1392 on a LAN, 1024 over the internet
   int rfi = 0;  // --rfi: the decoder goes on from a frame after a reference frame invalidation
+  int tick_plan = 0;  // --tick-plan: print the parsed --tick-seq with its times and exit
 
   static const struct option opts[] = {
     {"addr", 1, 0, 'a'},     {"rtsp-url", 1, 0, 'r'},   {"rikey", 1, 0, 'k'},    {"rikeyid", 1, 0, 'i'},
@@ -446,7 +608,7 @@ int main(int argc, char **argv) {
     {"timing-log", 1, 0, 'L'}, {"no-script", 0, 0, 'N'}, {"tick-hold-ms", 1, 0, 'M'}, {"tick-seq", 1, 0, 'Q'},
     {"hevc", 0, 0, 'E'},     {"hevc10", 0, 0, 'X'},     {"touch-motion", 0, 0, 'Y'}, {"kbm-seq", 1, 0, 'Z'},
     {"pads", 1, 0, 'P'}, {"tick-pad", 1, 0, 'J'}, {"surround", 1, 0, 'R'}, {"packet-size", 1, 0, 'G'},
-    {"rfi", 0, 0, 'F'},
+    {"rfi", 0, 0, 'F'}, {"tick-plan", 0, 0, 'D'},
     {0, 0, 0, 0}};
   int c;
   while ((c = getopt_long(argc, argv, "", opts, NULL)) != -1) {
@@ -484,6 +646,7 @@ int main(int argc, char **argv) {
       case 'R': surround = atoi(optarg); break;
       case 'G': packet_size = atoi(optarg); break;
       case 'F': rfi = 1; break;
+      case 'D': tick_plan = 1; break;
       default: return 2;
     }
   }
@@ -495,6 +658,40 @@ int main(int argc, char **argv) {
     fprintf(stderr, "--pads must be 0..16\n");
     return 2;
   }
+  // --tick-seq runs its steps in turn instead of --tick-kind's presses; without --ui-ticks, each step once.
+  tick_step seq[64];
+  int seq_n = 0;
+  if (tick_seq) {
+    for (char *t = strtok(tick_seq, ","); t; t = strtok(NULL, ",")) {
+      if (seq_n == (int) (sizeof seq / sizeof seq[0])) {
+        fprintf(stderr, "--tick-seq: more than %d steps\n", seq_n);
+        return 2;
+      }
+      if (parse_step(t, &seq[seq_n])) {
+        fprintf(stderr, "--tick-seq: bad step \"%s\" (buttons joined by +, optional :<ms> hold, wait:<ms>, "
+                        "keep:<buttons>, drop:<buttons>)\n", t);
+        return 2;
+      }
+      seq_n++;
+    }
+    if (!seq_n) {
+      fprintf(stderr, "--tick-seq: no steps\n");
+      return 2;
+    }
+    if (ui_ticks <= 0) ui_ticks = seq_n;
+  }
+  if (tick_hold_ms < 1 || tick_interval_ms < 1) {
+    fprintf(stderr, "--tick-hold-ms and --tick-interval-ms must be at least 1\n");
+    return 2;
+  }
+  if (tick_plan) {
+    if (!seq_n) {
+      fprintf(stderr, "--tick-plan needs --tick-seq\n");
+      return 2;
+    }
+    print_plan(seq, seq_n, ui_ticks, tick_interval_ms, tick_hold_ms, tick_start < 0 ? (no_script ? 5.0 : 9.0) : tick_start);
+    return 0;
+  }
   if (!addr || !rtsp || !rikey) {
     fprintf(stderr, "usage: %s --addr A --rtsp-url URL --rikey HEX32 --rikeyid N [options]\n", argv[0]);
     return 2;
@@ -505,24 +702,6 @@ int main(int argc, char **argv) {
   if (!tick_ps && !tick_back && strcmp(tick_kind, "dpad")) {
     fprintf(stderr, "--tick-kind must be dpad, ps or back\n");
     return 2;
-  }
-  // --tick-seq presses the named buttons in turn instead of --tick-kind's.
-  static const struct { const char *name; int flag; } seq_buttons[] = {
-    {"right", RIGHT_FLAG}, {"left", LEFT_FLAG}, {"up", UP_FLAG}, {"down", DOWN_FLAG}, {"cross", A_FLAG},
-    {"circle", B_FLAG}, {"r1", RB_FLAG}, {"l1", LB_FLAG}};
-  const char *seq_names[32];
-  int seq_flags[32], seq_n = 0;
-  if (tick_seq) {
-    for (char *t = strtok(tick_seq, ","); t && seq_n < 32; t = strtok(NULL, ",")) {
-      size_t b = 0;
-      while (b < sizeof seq_buttons / sizeof seq_buttons[0] && strcmp(seq_buttons[b].name, t)) b++;
-      if (b == sizeof seq_buttons / sizeof seq_buttons[0]) {
-        fprintf(stderr, "--tick-seq: unknown button %s\n", t);
-        return 2;
-      }
-      seq_names[seq_n] = seq_buttons[b].name;
-      seq_flags[seq_n++] = seq_buttons[b].flag;
-    }
   }
   const char *kbm_steps[64];
   int kbm_n = 0;
@@ -640,6 +819,8 @@ int main(int argc, char **argv) {
     int tick_n = 0, tick_phase = 0, kbm_i = 0;
     uint64_t tick_next_ms = 0, kbm_next_ms = 0;
     const char *tick_names[2] = {"right", "left"};
+    pad_input kept;  // --tick-seq: what keep: holds until drop:
+    memset(&kept, 0, sizeof kept);
     int last_sec = -1;
     while (!g_terminated) {
       double el = (now_ms() - run_start) / 1000.0;
@@ -689,11 +870,44 @@ int main(int argc, char **argv) {
       if (step == 7 && el >= 7.0) { pad_event(0, 0, 0, 0, 0, 0, 0, "release all"); step++; }
       if (ui_ticks > 0 && tick_n < ui_ticks && el >= tick_start && (tick_phase || step >= 8 || no_script)) {
         uint64_t nowm = now_ms();
-        if (tick_next_ms == 0 || nowm >= tick_next_ms) {
+        if (seq_n && (tick_next_ms == 0 || nowm >= tick_next_ms)) {
+          // --tick-seq: a press step sends the kept input with its own on top and, after its hold, the kept input
+          // alone; the next step follows step_gap_ms() later. A wait sends nothing for its length; keep and drop
+          // send the new kept input and the next step follows at once.
+          const tick_step *st = &seq[tick_n % seq_n];
+          uint64_t ts = now_us();
+          if (st->kind == STEP_WAIT) {
+            tlog("input: tick %d/%d %s\n", tick_n + 1, ui_ticks, st->name);
+            tick_n++;
+            tick_next_ms = nowm + (uint64_t) st->hold_ms;
+          } else if (st->kind != STEP_PRESS) {
+            keep_or_drop(&kept, st);
+            int r = send_pad(tick_pad, &kept);
+            // A drop is a release for the timing log (av_sync.py counts every other P line as a press).
+            timing_line("P,%d,%s%s,%llu\n", tick_n, st->kind == STEP_DROP ? "release_" : "", st->name,
+                        (unsigned long long) ts);
+            tlog("input: tick %d/%d %s -> %d\n", tick_n + 1, ui_ticks, st->name, r);
+            tick_n++;
+            tick_next_ms = nowm;
+          } else if (tick_phase == 0) {
+            pad_input in = combine(&kept, &st->in);
+            int r = send_pad(tick_pad, &in);
+            timing_line("P,%d,%s,%llu\n", tick_n, st->name, (unsigned long long) ts);
+            tlog("input: tick %d/%d %s press -> %d\n", tick_n + 1, ui_ticks, st->name, r);
+            tick_phase = 1;
+            tick_next_ms = nowm + (uint64_t) (st->hold_ms ? st->hold_ms : tick_hold_ms);
+          } else {
+            int r = send_pad(tick_pad, &kept);
+            timing_line("P,%d,release_%s,%llu\n", tick_n, st->name, (unsigned long long) ts);
+            tlog("input: tick %d/%d %s release -> %d\n", tick_n + 1, ui_ticks, st->name, r);
+            tick_phase = 0;
+            tick_n++;
+            tick_next_ms = nowm + (uint64_t) step_gap_ms(tick_interval_ms, tick_hold_ms);
+          }
+        } else if (tick_next_ms == 0 || nowm >= tick_next_ms) {
           if (tick_phase == 0) {
-            const char *nm = seq_n ? seq_names[tick_n % seq_n] : tick_ps ? "ps" : tick_back ? "back" : tick_names[tick_n & 1];
-            int flag = seq_n ? seq_flags[tick_n % seq_n]
-                             : tick_ps ? SPECIAL_FLAG : tick_back ? BACK_FLAG : ((tick_n & 1) ? LEFT_FLAG : RIGHT_FLAG);
+            const char *nm = tick_ps ? "ps" : tick_back ? "back" : tick_names[tick_n & 1];
+            int flag = tick_ps ? SPECIAL_FLAG : tick_back ? BACK_FLAG : ((tick_n & 1) ? LEFT_FLAG : RIGHT_FLAG);
             uint64_t ts = now_us();
             int r = LiSendMultiControllerEvent((short) tick_pad, pad_mask, flag, 0, 0, 0, 0, 0, 0);
             timing_line("P,%d,%s,%llu\n", tick_n, nm, (unsigned long long) ts);
@@ -701,7 +915,7 @@ int main(int argc, char **argv) {
             tick_phase = 1;
             tick_next_ms = nowm + (uint64_t) tick_hold_ms;
           } else {
-            const char *nm = seq_n ? seq_names[tick_n % seq_n] : tick_ps ? "ps" : tick_back ? "back" : tick_names[tick_n & 1];
+            const char *nm = tick_ps ? "ps" : tick_back ? "back" : tick_names[tick_n & 1];
             uint64_t ts = now_us();
             int r = LiSendMultiControllerEvent((short) tick_pad, pad_mask, 0, 0, 0, 0, 0, 0, 0);
             timing_line("P,%d,release_%s,%llu\n", tick_n, nm, (unsigned long long) ts);

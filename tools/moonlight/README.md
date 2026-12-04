@@ -93,6 +93,24 @@ Use the Windows client for anything about loss or high bitrates.
 (`P,tick,action,sent_us`) on a single CLOCK_MONOTONIC microsecond clock (arrival = when the moonlight-common-c callback
 ran, i.e. after reassembly/FEC, so network jitter affects both streams alike).
 
+`--tick-seq` runs its steps in turn, one tick each (without `--ui-ticks`, each step once; with it, N ticks cycling through
+the steps):
+
+- `up+triangle:2500` presses the buttons joined by `+` together and lets go after the hold. Without `:<ms>` the hold is
+  `--tick-hold-ms`. The next step comes `--tick-interval-ms` minus `--tick-hold-ms` (at least 1 ms) after the release, so
+  steps with the default hold are pressed every `--tick-interval-ms`, as before.
+- `wait:<ms>` sends nothing new for that long, then the next step follows at once.
+- `keep:<buttons>` holds them from now on: every later step is sent with them, until `drop:<buttons>` lets them go. Both
+  send at once and the next step follows at once. This is a stick held while other steps happen.
+
+Names: `up down left right cross circle square triangle l1 r1 l2 r2 l3 r3 options create ps touchpad`, and the sticks at
+full deflection `lx+ lx- ly+ ly- rx+ rx- ry+ ry-` (`+` is right and up). `l2`/`r2` are the full trigger. A stick name ends in
+a sign, so write it last in a chord (`up+lx+`) or join it with a second `+` (`lx++up`). A step that doesn't parse stops
+the client with exit code 2. `--tick-plan` prints the steps with their times after `--tick-start` and exits without
+connecting. The timing log gets a `P` line per press and keep, and a `P,...,release_<step>` line per release and drop; a
+wait has none. Example, a guest holding the stick through an accept on the other client:
+`--no-script --tick-start 6 --tick-interval-ms 1000 --tick-seq keep:lx+,wait:9000,drop:lx+`.
+
 `av_sync.py` decodes the h264/s16 files in the SDK container with ffmpeg filters only (no numpy): per decoded frame the mean
 absolute luma difference to the previous frame (`tblend=difference`, `signalstats`, 480x270, region `--roi`), and the
 level of the audio after a 1.5 kHz high-pass per 5 ms packet. A visual event is the first frame after a press whose
