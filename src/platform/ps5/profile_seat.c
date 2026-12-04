@@ -124,7 +124,7 @@ int ps_profile_signed_in(uint32_t user)
     return 0;
 }
 
-static int restore_failures;  // under as_shellcore's lock
+static int restore_failures;  // under credentials_lock
 
 // SceShellCore's authid and every capability, for one call only: kept for good, a borrowed authid has made the system
 // restart in other payloads. One call at a time, as the swap is the whole process's. Nothing is borrowed unless the
@@ -259,9 +259,23 @@ static bool table_code_matches(intptr_t table)
     if (table <= 0x10000 || (uint64_t)table >= 0x0000800000000000ULL) return false;
     unsigned char code[TABLE_CODE_SIZE];
     memset(code, 0, sizeof code);
-    // mdbg_copyout takes the debugger's authid for its call: not while as_shellcore has SceShellCore's.
+    // mdbg_copyout takes the debugger's authid (and capabilities) for its call: not while as_shellcore has SceShellCore's.
+    // One of its failures returns without putting them back (the SDK's mdbg_memop), so they are put back here as
+    // as_shellcore does, and nothing is copied unless they could be read first.
     pthread_mutex_lock(&credentials_lock);
-    const int rc = mdbg_copyout(getpid(), table, code, sizeof code);
+    const pid_t pid = getpid();
+    const uint64_t authid = kernel_get_ucred_authid(pid);
+    uint8_t caps[16], caps_after[16];
+    int rc = -1;
+    if (authid && kernel_get_ucred_caps(pid, caps) == 0) {
+        rc = mdbg_copyout(pid, table, code, sizeof code);
+        const bool same_caps = kernel_get_ucred_caps(pid, caps_after) == 0 && memcmp(caps, caps_after, sizeof caps) == 0;
+        if (kernel_get_ucred_authid(pid) != authid || !same_caps) {
+            const int authid_back = kernel_set_ucred_authid(pid, authid);
+            const int caps_back = kernel_set_ucred_caps(pid, caps);
+            if (authid_back != 0 || caps_back != 0) restore_failures++;
+        }
+    }
     pthread_mutex_unlock(&credentials_lock);
     return rc == 0 && memcmp(code, prologue, sizeof prologue) == 0 &&
            memcmp(code + 0xde, entry_size, sizeof entry_size) == 0;
