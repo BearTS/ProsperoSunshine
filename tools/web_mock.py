@@ -181,8 +181,10 @@ def pads_now():
     return pads
 
 
-def profile(uid, signed, front="0", host="-", sign_out_in="-"):
-    return {"id": uid, "signed_in": signed, "front": front, "host": host, "sign_out_in": sign_out_in}
+def profile(uid, signed, front="0", host="-", sign_out_in="-", controllers="0"):
+    # controllers: those at the console on it that aren't the host's (the console's controller table), "-" when unknown.
+    return {"id": uid, "signed_in": signed, "front": front, "host": host, "sign_out_in": sign_out_in,
+            "controllers": controllers}
 
 
 def profiles_now():
@@ -194,7 +196,7 @@ def profiles_now():
         countdown = "-" if held or not phone_gone else str(max(0, 45 - int(time.time() - max(phone_gone))))
         signed_in[SECOND] = profile(SECOND, "1", host="signed", sign_out_in=countdown)
         signed_in[WEEKEND] = profile(WEEKEND, "1", host="kept")
-        signed_in[COUCH] = profile(COUCH, "1")
+        signed_in[COUCH] = profile(COUCH, "1", controllers="1")  # a DualSense at the console plays as it
         if e % 90 <= 45:  # a stream that ended lately: the host signs its profile out after 45 s
             signed_in[GUEST3] = profile(GUEST3, "1", host="signed", sign_out_in=str(45 - e % 90))
     elif QUIET:

@@ -855,13 +855,20 @@ function profileCard(data, prof) {
   const pads = padsOf(data);
   const holders = pads.filter((p) => p.state === 'on' && p.as === prof.id);
   const lines = holders.map((p) => holderLine(data, p));
-  if (!holders.length) {
+  // Controllers at the console on it that aren't the host's (the console's controller table; unknown: '-').
+  const atConsole = num(prof.controllers);
+  if (atConsole) {
+    lines.push(el('div', { class: 'holder quiet' }, icon('console'),
+      el('strong', { text: atConsole === 1 ? 'Controller at the console' : `${atConsole} controllers at the console` }),
+      el('span', { text: 'a stream on this profile only watches' })));
+  } else if (!holders.length) {
     if (prof.host === 'signed' || prof.host === 'kept') {
       lines.push(el('div', { class: 'holder quiet' }, icon('console'), el('strong', { text: 'No stream controller' }),
         el('span', { text: 'a controller at the console can play as it' })));
     } else if (prof.signed_in === '1') {
       lines.push(el('div', { class: 'holder quiet' }, icon('console'), el('strong', { text: 'At the console' }),
-        el('span', { text: 'signed in there; a controller at the console can play as it' })));
+        el('span', { text: atConsole === 0 ? 'signed in there, no controller on it: a stream can play as it'
+          : 'signed in there; a controller at the console can play as it' })));
     }
   }
   const flash = playersFlash.key === `profile:${prof.id}` && Date.now() < playersFlash.until;
