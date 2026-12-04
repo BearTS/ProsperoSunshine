@@ -110,6 +110,16 @@ prospero_probe(kbm_probe prospero_pad)
 prospero_probe(pad_user_probe prospero_pad SceUserService)
 prospero_probe(pad_type_probe)
 prospero_probe(pad_race_probe prospero_pad)
+# Read-only controller/profile inventory, independent of the host and system logs.
+add_executable(pad_profile_census
+    src/probes/pad_profile_census/pad_profile_direct.c
+    src/probes/pad_profile_census/probe_core.c
+    src/probes/pad_profile_census/mbus_owner_readonly.c
+    src/probes/pad_profile_census/console_users.c
+    src/probes/pad_profile_census/user_service.c)
+set_target_properties(pad_profile_census PROPERTIES C_EXTENSIONS OFF)
+target_compile_options(pad_profile_census PRIVATE ${PROSPERO_WARNINGS})
+target_link_libraries(pad_profile_census PRIVATE SceUserService pthread)
 prospero_probe(relisten_probe)
 prospero_probe(port_hold_probe)
 prospero_probe(rest_probe)
