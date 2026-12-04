@@ -94,7 +94,10 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
     über die Seite, eine Adresse außerhalb des LAN und die Seite nach echtem Ruhemodus. Die Bedienung mit Login prüfte ein
     Mitwirkender auf 10.20 und am iPhone („Release 0.4.0 auf der Konsole“).
 13. **Echter DualSense an der Konsole:** Er trennt sich, wenn sich das Pad des Streams anmeldet; die Ursache liegt auf der
-    Seite der Konsole (Archiv, „Stand 30. Oktober 2026“, Punkt 2 unter „Noch offen“).
+    Seite der Konsole (Archiv, „Stand 30. Oktober 2026“, Punkt 2 unter „Noch offen“). Seit den Profilkarten bindet der
+    Host kein Pad an ein Profil, auf dem die Controller-Liste der Konsole einen Controller zeigt; ein echter DualSense
+    steht auf 13.00 in dieser Liste. Ob er sich bei einem Bind auf sein Profil trennt, ist auf 13.00 nicht gemessen (mit
+    dem Werkzeug-Controller nicht: „Profilkarten und die Controller-Liste der Konsole auf 13.00“).
 14. **Store:** Die Installation aus dem ProsperoStore klappte laut Nutzer einmal (2026-10-31); spätere Versionen sind aus dem
     Store nicht eigens installiert worden.
 15. **IPv6:** Mit `address_family = both` nur im Heimnetz über die link-lokale Adresse der Konsole gemessen. Die Testkonsole
@@ -109,6 +112,64 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
     (ab etwa 70 ms hin und zurück fehlen mehr als 7 Bilder, dann kommt ein IDR wie bisher).
 
 ## Neuere Nachweise
+
+### Profilkarten und die Controller-Liste der Konsole auf 13.00 (2026-12-03 und 04, 13.00, lokale Builds aus dem Speicher, nicht veröffentlicht)
+
+Standard-PS5 mit 13.00. Gemessen mit dem Testclient (`tools/moonlight`, drei gepaarte Geräte), mit Moonlight 6.2.0 für
+Linux ohne Fenster (Docker, Xvfb, ein uinput-Pad) und mit dem RemoteEye-Controller der Werkzeuge als Ersatz für einen
+DualSense an der Konsole; einmal mit dem echten DualSense des Besitzers. Dazu Hostlog, `host_diag.log` und das
+Kernel-Log der Konsole. Builds: `6621c42f` (die Karten des Mitwirkenden mit unseren Korrekturen), `e042c9aa` und
+`9669add0` (dazu die Controller-Liste); jeweils normal und Debug.
+
+- **Keine Frage der Konsole:** Kein Controller eines Streams bekam „Who's using this controller?“. Jedes Pad wurde
+  gleich nach dem Hinzufügen gebunden: 0,4 bis 1,5 ms später, 0 oder 1 Wartezeit auf den Bus, im Kernel-Log
+  „Assigned device userId“; kein „came late“ in allen Runden.
+- **App-Liste eines Geräts ohne Einstellung:** die Spiele, „PS5 Screen“ ohne Profil und eine Karte je Profil. Vor der
+  Controller-Liste trug die Karte des angemeldeten User1 das Belegt-Bit und das rote Abzeichen „Spectator only“; ein
+  Stream von ihr schaute nur zu.
+- **Vom einfachen „PS5 Screen“ und aus einem Spiel** (Mario-64-Demo) spielte der erste Controller als User1, den
+  angemeldeten Nutzer der Konsole.
+- **Karte eines freien Profils:** Der Host meldete User2 an und setzte das Pad hinein; 45,2 s nach dem Ende meldete er
+  User2 wieder ab.
+- **Zwei Geräte:** Über HTTPS sah das zweite Gerät den Host als frei, über HTTP stand BUSY. Sein Start von „PS5 Screen“
+  trat dem laufenden Stream bei (kein 400), sein Controller schaute zu. Von der Karte von User2 spielte es neben User1.
+- **Echtes Moonlight:** Während der Testclient streamte, startete Moonlight die Karte von User2 ohne „Quit X?“ und trat
+  dem Stream bei; sein Pad spielte als User2. In die laufende Demo trat es ohne Fehler bei und schaute zu.
+- **Quit mit `close_game_on_quit`:** Ein Spiel, das ein Gerät laufen ließ, sah nur dieses Gerät, und nur dessen Quit
+  schloss es. Das Quit eines zweiten Geräts beendete nur dessen Stream. Eine Karte, die dem Spiel beitrat, schloss es
+  beim Quit nicht.
+- **Die Controller-Liste** (das Prüfprogramm des Mitwirkenden, dann der Host selbst): Die auf 10.20 geprüfte Signatur
+  des Aufrufs passt auf 13.00 Byte für Byte. Die Liste zeigt jedes Pad des Hosts mit seinem Profil (die ID ist der
+  Handle des Pads), den Werkzeug-Controller und den echten DualSense (Typ 1, Untertyp 22) mit dem Profil, dem er
+  zugeordnet ist. Der DualSense brachte kein weiteres Gerät mit Profil mit; die übrigen 8 Einträge gehören dem System
+  (Besitzer `0xff`). Ausgeschaltet fehlte er in der nächsten Messung, und User1 blieb angemeldet. Jeder Controller
+  verschwand, sobald er ging. Das Lesen dauerte im Host 0,0 bis 0,2 ms; die Liste hatte 8 Einträge ohne Stream und
+  höchstens 10 von 16.
+- **Ein Bind neben einem Controller an der Konsole:** Mit dem Werkzeug-Controller auf User1 (Startbildschirm) band der
+  Host das Pad eines Streams an User1. Der Werkzeug-Controller wurde nicht getrennt, beide standen auf User1, und
+  danach bediente er weiter als User1.
+- **Die Regel mit der Liste** (`e042c9aa`, 22 Prüfpunkte):
+  - Mit dem Werkzeug-Controller auf User1 schaut ein Stream von der Karte von User1, vom einfachen „PS5 Screen“ und aus
+    dem Spiel nur zu, mit dem Hinweis; die Karte trägt das Belegt-Bit. Nach `ps5_detach` trat der Controller des Streams
+    beim nächsten Tastendruck bei, 0,9 bis 2,8 s danach, ohne neue Verbindung.
+  - Ohne Controller an der Konsole spielt die Karte des angemeldeten User1 als User1. Der Host meldete User1 danach nicht
+    ab (60 s danach noch angemeldet), auch nicht bei einem Gerät mit Liste.
+  - Ein Gerät mit User1 und User2 in seiner Liste spielte bei belegtem User1 als User2.
+  - Tastatur und Maus eines Geräts blieben im Stream, als der Werkzeug-Controller dazukam; mit ihm schon an kamen sie
+    erst nach dem Entfernen.
+- **Ein Speicherfehler, schon in 0.7.0:** `title_launch.c` öffnete das Ereignis-Flag der Konsole für den Fokus in eine
+  4-Byte-Variable; die Konsole schreibt einen 8-Byte-Handle. Im Build `e042c9aa` überschrieb das die nächste Variable
+  (den Zustand der Controller-Liste: `controller_table=unsupported` nach dem ersten Start eines Spiels, 4 von 5
+  Host-Läufen). In den ELFs von 0.7.0 liegen dort 4 Byte Füllung. Behoben in `9669add0`: 15 Starts in 4 Host-Läufen
+  (der längste 642 s, Demo mit und ohne Pad, „PS5 Screen“, beide Karten) ohne diese Zeile.
+- **Einmal gesehen:** Die eigene Tastatur eines Geräts, etwa 3 s nach dem Entfernen des Werkzeug-Controllers
+  hinzugefügt, brachte die Frage der Konsole nach vorne, obwohl ihr Bind rechtzeitig kam; sie blieb, bis die Tastatur
+  ging. Bei rund 30 anderen Geräten nicht, und mit `9669add0` dreimal so wiederholt (Tastatur 2,5 bis 2,8 s nach dem
+  Entfernen) und dreimal ohne Werkzeug-Controller: keine Frage, jedes Mal „Assigned“.
+- **Debug-Build:** `selfcheck done … problems=0`; 30 s zuschauen bei H.264 1080p60: 1794 Bilder, 0 fehlend.
+- **Streams:** alle ohne fehlende Bilder (`missing_frames=0`); alle Stopps des Hosts `exit_value=0`.
+- **Nicht gemessen:** ein Controller einer anderen Art (DualShock 4, Lenkrad), der gemeinsame Tastatur und Maus der
+  Konsole neben der Liste, ein Spiel aus der Liste eines Geräts, während niemand vorne ist.
 
 ### Profilkarten statt der Frage der Konsole (2026-12-02, 10.20, Debug-Builds `cards1` bis `cards4` aus dem Speicher, nicht veröffentlicht)
 
