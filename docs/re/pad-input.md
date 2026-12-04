@@ -68,6 +68,19 @@ Touch braucht nur `0x17` in 1..4 (`0x2693`). Bei Bewegung gilt in `scePadRead` (
 
 Fehlt eine Bedingung, sieht der Titel still den Ruhewert.
 
+### Der Lese-Aufruf (Issue 71, 2026-12-05, statisch)
+
+`scePadRead` und `scePadReadState` (`q1cHNfGycLI`, `YndgXqQVV7c`, beide nach `0x1e50`) rufen `0xC0484851` mit 0x48 Bytes:
+`u8 6` (op) auf `0x00`, Handle `0x04`, Zahl der Plätze `0x08` (0x40, solange Bewegung an ist, sonst die erbetene Zahl,
+bei `scePadReadState` 1), 0 auf `0x0C`, 0 auf `0x10` (andere Exporte geben dort 2 bis 5, Bedeutung **unbekannt**),
+Zeiger auf zwei u32-Ausgaben bei `0x20` und `0x28` und auf den Satzpuffer bei `0x40` (0x40 Sätze zu 0xE0 Bytes).
+`0x14`–`0x1F` und `0x30`–`0x3F` setzt `libScePad` nicht. Der Rückgabewert ist die Zahl der geschriebenen Sätze. Die
+erste Ausgabe vergleicht der Titel mit seinem Platz (bei 0 gilt das Pad als nicht verbunden, bei einem neuen Wert setzt
+er den Platz zurück), die zweite ist das Bewegungsfeld oben. Das Handle ist das, was das Öffnen-ioctl `0x800C4802` von
+`scePadOpen` im Prozess des Titels lieferte. Ob es dem Handle eines virtuellen Pads aus dem Hinzufügen entspricht, ob ein
+fremder Prozess so lesen darf und ob das Lesen dem Titel Sätze wegnimmt, ist **nicht gemessen**;
+`src/probes/pad_read_probe.cpp` macht genau diesen Aufruf mit dem Handle aus `probe_handle`.
+
 ## Was Remote Play tut
 
 Remote Play füttert alles. Die Kette für einen Eintrag im Netz bis zum Block:
