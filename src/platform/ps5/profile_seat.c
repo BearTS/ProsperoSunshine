@@ -7,6 +7,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <ps5/kernel.h>
+#include <ps5/mdbg.h>
 
 int sceUserServiceGetLoginUserIdList(int32_t *);
 int sceUserServiceGetUserName(int32_t, char *, size_t);
@@ -27,13 +28,24 @@ int sceKernelSendNotificationRequest(int, notify_request *, size_t, int);
 #define MBUS_INIT "wRPXMGtkOq0"
 #define MBUS_BIND "Cpo6sQmnZgU"
 #define MBUS_INFO "RsKVKhSWt28"
+// sceMbusGetDeviceInfoByCondition_: the controller table (ps_controller_table). Its arguments, its condition and its
+// entries as a contributor's probe found them (src/probes/pad_profile_census/README.md, mbus_owner_readonly.c).
+#define MBUS_TABLE "KRL-S9qBqXw"
 typedef int (*mbus_init_fn)(uint64_t, uint64_t);
 typedef int (*mbus_bind_fn)(uint64_t device, int32_t user);
 typedef int (*mbus_info_fn)(uint64_t device, void *info, uint32_t size);
+typedef int (*mbus_table_fn)(const void *condition, int32_t flags, void *entries, int32_t capacity, int32_t *aux_a,
+                             int32_t *aux_b, uint32_t entry_size);
 static pthread_mutex_t setup_lock = PTHREAD_MUTEX_INITIALIZER;
 static mbus_bind_fn mbus_bind;    // set once libSceMbus is up; read under setup_lock
 static mbus_info_fn mbus_info;    // set with it
+static mbus_table_fn mbus_table;  // set with it once its code matched (table_code_matches); read under setup_lock
+static int table_state = -1;      // ps_controller_table_ready's answer; under setup_lock
 static int64_t mbus_tried_ms = -1;  // the last failed try
+// Borrowing another authid is the whole process's: one at a time (as_shellcore, and mdbg_copyout, which takes the
+// debugger's for its call).
+static pthread_mutex_t credentials_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool table_code_matches(intptr_t table);
 
 static int64_t now_ms(void)
 {
@@ -63,6 +75,17 @@ static mbus_bind_fn setup(void)
         if (init && init(0, 0) == 0) {
             mbus_info = (mbus_info_fn)kernel_dynlib_resolve(-1, module, MBUS_INFO);
             mbus_bind = (mbus_bind_fn)kernel_dynlib_resolve(-1, module, MBUS_BIND);
+            // The table's call is checked once, when libSceMbus first comes up: a firmware whose call doesn't match keeps
+            // it off for the rest of the process.
+            if (mbus_bind && table_state < 0) {
+                const intptr_t table = kernel_dynlib_resolve(-1, module, MBUS_TABLE);
+                if (mbus_info && table_code_matches(table)) {
+                    mbus_table = (mbus_table_fn)table;
+                    table_state = 1;
+                } else {
+                    table_state = 0;
+                }
+            }
         }
     }
     const mbus_bind_fn bind = mbus_bind;
@@ -108,13 +131,12 @@ static int restore_failures;  // under as_shellcore's lock
 // process's own authid and capabilities were read, so that they can be put back.
 static int as_shellcore(int (*call)(int32_t, uint64_t, uint64_t, uint64_t), uint32_t user)
 {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&lock);
+    pthread_mutex_lock(&credentials_lock);
     const pid_t pid = getpid();
     const uint64_t authid = kernel_get_ucred_authid(pid);
     uint8_t caps[16], all[16];
     if (!authid || kernel_get_ucred_caps(pid, caps) != 0) {
-        pthread_mutex_unlock(&lock);
+        pthread_mutex_unlock(&credentials_lock);
         return PS_PROFILE_NO_CREDENTIALS;
     }
     memset(all, 0xff, sizeof all);
@@ -124,7 +146,7 @@ static int as_shellcore(int (*call)(int32_t, uint64_t, uint64_t, uint64_t), uint
     const int authid_back = kernel_set_ucred_authid(pid, authid);
     const int caps_back = kernel_set_ucred_caps(pid, caps);
     if (authid_back != 0 || caps_back != 0) restore_failures++;
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_unlock(&credentials_lock);
     return rc;
 }
 
@@ -218,6 +240,84 @@ int ps_profile_owner(uint64_t device, uint32_t *user)
     if (rc) return rc;
     memcpy(user, info + MBUS_INFO_OWNER, sizeof *user);
     return 0;
+}
+
+// The table's call as checked on 10.20 (the contributor's probe) and found the same on 13.00 (standard PS5, 2026-12-03):
+// its prologue, and its check that an entry is 0x100 bytes at 0xde. Relative addresses aren't part of it. Read through
+// mdbg_copyout of this process's own code, not by reading the code's page, which the firmware can map execute-only.
+#define TABLE_CODE_SIZE 0xe5
+#define TABLE_ENTRY_SIZE 0x100
+#define TABLE_TYPE 0x08
+#define TABLE_OWNER 0xC8
+#define CONTROLLER_TYPE 1u
+
+static bool table_code_matches(intptr_t table)
+{
+    static const unsigned char prologue[] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                             0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x18, 0x11, 0x00, 0x00};
+    static const unsigned char entry_size[] = {0x81, 0x7d, 0x10, 0x00, 0x01, 0x00, 0x00};
+    if (table <= 0x10000 || (uint64_t)table >= 0x0000800000000000ULL) return false;
+    unsigned char code[TABLE_CODE_SIZE];
+    memset(code, 0, sizeof code);
+    // mdbg_copyout takes the debugger's authid for its call: not while as_shellcore has SceShellCore's.
+    pthread_mutex_lock(&credentials_lock);
+    const int rc = mdbg_copyout(getpid(), table, code, sizeof code);
+    pthread_mutex_unlock(&credentials_lock);
+    return rc == 0 && memcmp(code, prologue, sizeof prologue) == 0 &&
+           memcmp(code + 0xde, entry_size, sizeof entry_size) == 0;
+}
+
+int ps_controller_table_ready(void)
+{
+    if (!setup()) return -1;
+    pthread_mutex_lock(&setup_lock);
+    const int state = table_state;
+    pthread_mutex_unlock(&setup_lock);
+    return state;
+}
+
+int ps_controller_table(ps_bus_controller *entries, int max)
+{
+    if (!entries || max < 0) return PS_CONTROLLER_TABLE_DOWN;
+    if (!setup()) return PS_CONTROLLER_TABLE_DOWN;
+    pthread_mutex_lock(&setup_lock);
+    const mbus_table_fn table = mbus_table;
+    const mbus_info_fn info_of = mbus_info;
+    pthread_mutex_unlock(&setup_lock);
+    if (!table || !info_of) return PS_CONTROLLER_TABLE_UNSUPPORTED;
+    // One read at a time: its buffers are big for a thread's stack, and two at once gain nothing.
+    static pthread_mutex_t read_lock = PTHREAD_MUTEX_INITIALIZER;
+    static _Alignas(16) uint8_t condition[TABLE_ENTRY_SIZE];
+    static _Alignas(16) uint8_t found[PS_CONTROLLER_TABLE_SIZE][TABLE_ENTRY_SIZE];
+    pthread_mutex_lock(&read_lock);
+    // As the module's own condition starts: the first 16 bytes and the owner all ones (any), then type 1 at 0x08, any
+    // subtype.
+    memset(condition, 0, sizeof condition);
+    memset(condition, 0xff, 16);
+    const uint32_t any_owner = 0xffffffffu, type = CONTROLLER_TYPE;
+    memcpy(condition + TABLE_OWNER, &any_owner, sizeof any_owner);
+    memcpy(condition + TABLE_TYPE, &type, sizeof type);
+    memset(found, 0, sizeof found);
+    int32_t aux_a = -1, aux_b = -1;
+    const int count = table(condition, 0, found, PS_CONTROLLER_TABLE_SIZE, &aux_a, &aux_b, TABLE_ENTRY_SIZE);
+    int filled = count < 0 ? 0 : count;
+    if (filled > max) filled = max;
+    if (filled > PS_CONTROLLER_TABLE_SIZE) filled = PS_CONTROLLER_TABLE_SIZE;
+    for (int i = 0; i < filled; i++) {
+        ps_bus_controller *entry = &entries[i];
+        memset(entry, 0, sizeof *entry);
+        memcpy(&entry->device, found[i], sizeof entry->device);
+        memcpy(&entry->type, found[i] + TABLE_TYPE, sizeof entry->type);
+        memcpy(&entry->owner, found[i] + TABLE_OWNER, sizeof entry->owner);
+        // The device's own answer, as the probe cross-checks it: an owner that changed in between is no answer.
+        uint8_t info[MBUS_INFO_SIZE];
+        memset(info, 0, sizeof info);
+        entry->owner_rc = info_of(entry->device, info, sizeof info);
+        entry->owner_now = 0xffffffffu;
+        if (!entry->owner_rc) memcpy(&entry->owner_now, info + MBUS_INFO_OWNER, sizeof entry->owner_now);
+    }
+    pthread_mutex_unlock(&read_lock);
+    return count;
 }
 
 void ps_profile_name(uint32_t user, char *name, size_t size)

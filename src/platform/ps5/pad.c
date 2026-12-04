@@ -14,7 +14,9 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <unistd.h>
 
 #define BLOCK 0xA8
@@ -188,6 +190,38 @@ int ps_pad_rest(ps_pad *pad)
     return insert(pad);
 }
 
+// The pads removed lately (ps_pad_recently_removed): each its handle in the low half and the monotonic time in ms in the
+// high half, the latest 16, without a lock (any thread may remove a pad, and the probes link no pthread).
+#define REMOVED_KEPT 16
+static _Atomic uint64_t removed[REMOVED_KEPT];
+static _Atomic unsigned removed_next;
+
+static uint32_t now_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint32_t)((uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u);
+}
+
+static void note_removed(int handle)
+{
+    const unsigned slot = atomic_fetch_add(&removed_next, 1u) % REMOVED_KEPT;
+    atomic_store(&removed[slot], ((uint64_t)now_ms() << 32) | (uint32_t)handle);
+}
+
+int ps_pad_recently_removed(uint32_t *ids, int max, uint32_t within_ms)
+{
+    if (!ids || max <= 0) return 0;
+    const uint32_t now = now_ms();
+    int count = 0;
+    for (int i = 0; i < REMOVED_KEPT && count < max; i++) {
+        const uint64_t entry = atomic_load(&removed[i]);
+        if (!entry || now - (uint32_t)(entry >> 32) > within_ms) continue;
+        ids[count++] = (uint32_t)entry;
+    }
+    return count;
+}
+
 int ps_pad_remove(ps_pad *pad, int *neutral)
 {
     if (neutral) *neutral = 0;
@@ -196,6 +230,7 @@ int ps_pad_remove(ps_pad *pad, int *neutral)
     if (neutral) *neutral = sent;
     struct { uint8_t op; uint8_t pad[7]; uint32_t handle; uint32_t pad2; } del = {5, {0}, (uint32_t)pad->handle, 0};
     if (ioctl(pad->fd, IOCTL_DELETE, &del) != 0) return errno ? -errno : -EIO;
+    note_removed(pad->handle);
     close(pad->fd);
     free(pad);
     return 0;
@@ -207,6 +242,7 @@ int ps_pad_close(ps_pad *pad)
     int rc = ps_pad_neutral(pad);
     struct { uint8_t op; uint8_t pad[7]; uint32_t handle; uint32_t pad2; } del = {5, {0}, (uint32_t)pad->handle, 0};
     if (ioctl(pad->fd, IOCTL_DELETE, &del) != 0 && !rc) rc = errno ? -errno : -EIO;
+    note_removed(pad->handle);
     close(pad->fd);
     free(pad);
     return rc;

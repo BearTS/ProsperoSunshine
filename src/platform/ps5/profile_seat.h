@@ -45,6 +45,28 @@ int ps_profile_bind_counted(uint64_t device, uint32_t user, int *waits);
 // The profile the bus gives the device with this bus id to, 0 for none (sceMbusGetDeviceInfo_). 0, or <0 while libSceMbus
 // is not up or the system's error.
 int ps_profile_owner(uint64_t device, uint32_t *user);
+// The console's controller table: every controller on the system bus (type 1) and the profile it is given to, read only.
+// Found by a contributor's probe (src/probes/pad_profile_census/README.md): on 10.20 (PS5 Pro) and 13.00 it listed each
+// DualSense, each of the host's pads (their ids are ps_pad_device_id) and the tools' RemoteEye pad, each with its profile,
+// and dropped a controller that turned off or was removed while its profile stayed signed in.
+#define PS_CONTROLLER_TABLE_SIZE 16
+// The table is off: libSceMbus isn't up (yet), or its call isn't the one checked for (its code didn't match, once at setup).
+#define PS_CONTROLLER_TABLE_DOWN (-1)
+#define PS_CONTROLLER_TABLE_UNSUPPORTED (-2)
+typedef struct {
+    uint64_t device;     // the bus id
+    uint32_t type;       // 1 for the controllers asked for
+    uint32_t owner;      // the profile the table gives it to; 0 or 0xffffffff for none
+    uint32_t owner_now;  // the same, asked of the device right after (ps_profile_owner)
+    int owner_rc;        // that question's result, 0 for an answer
+} ps_bus_controller;
+// 1: the table can be read. 0: it can't on this firmware (unsupported), for the rest of the process. -1: libSceMbus isn't
+// up yet (down), tried again as for ps_profile_bind_ready.
+int ps_controller_table_ready(void);
+// Reads the table into entries (at most max): the number of controllers it gave, which may be more than max (only max are
+// filled), or PS_CONTROLLER_TABLE_DOWN, PS_CONTROLLER_TABLE_UNSUPPORTED or the system's error (<0). Never binds or
+// changes anything. prospero::controller_table says whether the answer can be gone by.
+int ps_controller_table(ps_bus_controller *entries, int max);
 // The profile's name as the console shows it, "" if unknown.
 void ps_profile_name(uint32_t user, char *name, size_t size);
 // A notification on the console's screen, for everyone in the room and in the stream.
