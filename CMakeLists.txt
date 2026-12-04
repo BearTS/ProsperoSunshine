@@ -106,8 +106,9 @@ prospero_probe(capture_probe prospero_core)
 prospero_probe(capture_soak prospero_core)
 prospero_probe(pad_probe prospero_pad)
 prospero_probe(pad_output_probe)
-# Issue 71: the titles' read ioctl on a controller's handle, read only.
+# Issue 71: the titles' read ioctl on a controller's handle, read only; a notice posted from a file, for timing.
 prospero_probe(pad_read_probe)
+prospero_probe(notify_probe)
 prospero_probe(kbm_probe prospero_pad)
 prospero_probe(pad_user_probe prospero_pad SceUserService)
 prospero_probe(pad_type_probe)
