@@ -40,8 +40,14 @@ std::string holder_name(const input_raw_t &input, int h, const std::string &cert
     return device_name(cert);
 }
 
+// Whether slot nr's device still streams, by the list poll_pad_output reads once a second.
+bool streams(const input_raw_t &input, int nr) {
+    return prospero::still_streams(input.streaming, input.streaming_known, input.owner[nr]);
+}
+
 // The slot of the host's pad the game reads: the one seated in the profile in front, or else one the console gave that
-// profile (added unbound, prospero::unbound_ok); -1 for none. front: that profile, 0 when the console didn't say.
+// profile (added unbound, prospero::unbound_ok); -1 for none. A pad whose device no longer streams (kept on the console
+// after its stream ended) holds nothing: nobody could answer for it. front: that profile, 0 when the console didn't say.
 int holder_slot(const input_raw_t &input, uint32_t &front) {
     front = 0;
     if (ps_profile_foreground(&front) != 0 || !front) {
@@ -49,28 +55,49 @@ int holder_slot(const input_raw_t &input, uint32_t &front) {
         return -1;
     }
     for (int m = 0; m < MAX_GAMEPADS; ++m)
-        if (input.pads[m] && input.seat[m] == front) return m;
+        if (input.pads[m] && input.seat[m] == front && streams(input, m)) return m;
     for (int m = 0; m < MAX_GAMEPADS; ++m) {
         uint32_t owner = 0;
-        if (input.pads[m] && !input.seat[m] && ps_profile_owner(ps_pad_device_id(input.pads[m]), &owner) == 0 && owner == front)
+        if (input.pads[m] && !input.seat[m] && streams(input, m) &&
+            ps_profile_owner(ps_pad_device_id(input.pads[m]), &owner) == 0 && owner == front)
             return m;
     }
     return -1;
 }
 
+// The profile the holder's controller plays as: the console's word, else where the host seated it; 0 when neither says.
+uint32_t plays_as(const input_raw_t &input, int h) {
+    if (uint32_t owner = 0; ps_profile_owner(ps_pad_device_id(input.pads[h]), &owner) == 0 && owner && owner != PS_PAD_NO_USER)
+        return owner;
+    return input.seat[h];
+}
+
+// Whether the device with this certificate may ask from slot nr (prospero::may_ask), but for the slot watching: called
+// also while the slot is about to watch (add_pad's notice). nr -1: the device as a whole (its stream starting).
+bool may_ask_from(const input_raw_t &input, const std::string &cert, int nr) {
+    bool own_pad = false;
+    for (int m = 0; m < MAX_GAMEPADS && !own_pad; ++m) own_pad = input.pads[m] && input.owner[m] == cert;
+    return prospero::may_ask(true, true, nr >= 0 && input.pass_barred[nr], own_pad, !cert.empty());
+}
+
 // A request as the host finds it once slot nr held the ask chord: may it ask (it only watches, its device has no controller
 // on the console, it wasn't released from the web page since it last joined), and who holds the game's controller. The
 // console is asked only for a slot that may ask.
-prospero::PassAsk pass_ask(input_raw_t &input, int nr) {
+prospero::PassAsk pass_ask(input_raw_t &input, int nr, std::chrono::steady_clock::time_point now) {
     prospero::PassAsk asked;
     asked.slot = nr;
     asked.device = input.owner[nr];
-    bool own_pad = false;
-    for (int m = 0; m < MAX_GAMEPADS && !own_pad; ++m) own_pad = input.pads[m] && input.owner[m] == asked.device;
-    asked.watches =
-        prospero::may_ask(input.waiting[nr], input.spectating[nr], input.pass_barred[nr], own_pad, !asked.device.empty());
+    asked.watches = input.waiting[nr] && input.spectating[nr] && may_ask_from(input, asked.device, nr);
     if (!asked.watches) {
         BOOST_LOG(debug) << "PS5 virtual pad "sv << nr << ": Up+Triangle held, but it doesn't only watch; nothing asked"sv;
+        return asked;
+    }
+    // A request waits or a turn runs: it is about that holder, and the console needn't be asked (PassControl::ask says
+    // "already waiting" or "passed already").
+    if (input.pass.current() != prospero::PassState::idle) {
+        asked.holder_kind = prospero::PassAsk::Holder::stream;
+        asked.holder = input.pass.holder();
+        asked.holder_device = input.pass.holder_device();
         return asked;
     }
     // No game in front (the home screen, the console's own screens): nothing to pass.
@@ -80,8 +107,15 @@ prospero::PassAsk pass_ask(input_raw_t &input, int nr) {
         asked.holder_kind = prospero::PassAsk::Holder::stream;
         asked.holder = h;
         asked.holder_device = input.owner[h];
-    } else if (front && controller_at_console_on(input, front) == prospero::Answer::yes) {
-        asked.holder_kind = prospero::PassAsk::Holder::console;
+    } else if (front && input.pass.table_quiet(now)) {
+        asked.holder_kind = prospero::PassAsk::Holder::unknown;  // its notice came lately: no read for none
+    } else if (front) {
+        std::string note;
+        const auto at_console = controller_at_console_on(input, front, note);
+        BOOST_LOG(info) << "PS5 virtual pad "sv << nr
+                        << ": asks for the controller, no stream's controller plays as the profile in front ("sv << note << ')';
+        if (at_console == prospero::Answer::yes) asked.holder_kind = prospero::PassAsk::Holder::console;
+        if (at_console == prospero::Answer::unknown) asked.holder_kind = prospero::PassAsk::Holder::unknown;
     }
     return asked;
 }
@@ -97,10 +131,12 @@ std::string_view pass_word(prospero::PassNotice notice) {
     case PassNotice::taken_back: return "the holder took the controller back"sv;
     case PassNotice::guest_left: return "the guest left"sv;
     case PassNotice::holder_gone: return "the holder's controller no longer plays"sv;
+    case PassNotice::holder_back: return "the holder's device reconnected"sv;
     case PassNotice::wait: return "asked again too soon"sv;
     case PassNotice::busy: return "asked while another request waits"sv;
     case PassNotice::passed: return "asked while the controller is passed"sv;
     case PassNotice::at_console: return "asked, but a controller at the console holds the game"sv;
+    case PassNotice::unknown: return "asked, but the console's controller table can't tell who holds the game"sv;
     case PassNotice::nobody: return "asked, but no stream's controller plays as the profile in front"sv;
     }
     return "?"sv;
@@ -142,6 +178,8 @@ void apply_pass(input_raw_t &input, const prospero::PassStep &step) {
         case Hand::to_guest:
             feedback_off(input, h);
             restart_holder();
+            // What the holder's keyboard and mouse hold lets go too: they stay out of the game from now (kbm_for_input).
+            let_go_kbm(input, step.holder_device, input.seat[h]);
             input.pass_gate[h] = false;
             input.pass_gate[g] = holds(g);
             break;
@@ -167,6 +205,16 @@ void apply_pass(input_raw_t &input, const prospero::PassStep &step) {
     if (!text.empty()) ps_notify(text.c_str());
 }
 
+// No game in front while the guest drives: the holder's controller lets go of what the guest held, at once (not only at
+// its next state), and the guest's input waits. Caller holds input.mutex.
+void wait_for_game(input_raw_t &input, int g, ps_pad *pad) {
+    if (input.pass_waits) return;
+    input.pass_waits = true;
+    input.touch[g].clear();
+    ps_pad_neutral(pad);
+    BOOST_LOG(info) << "PS5 virtual pad "sv << g << ": no game in front, its input for another player's controller waits"sv;
+}
+
 // The guest's state into the holder's controller: never PS or Create (also not as a held Select, Windows+Esc or the
 // keyboard pad's F1 and F2), never a profile switch (the holder's switch_since isn't touched), nothing while no game is in
 // front, and nothing its client held at the handover until it lets go. Caller holds input.mutex.
@@ -176,13 +224,10 @@ void drive(input_raw_t &input, int g, const gamepad_state_t &state) {
     if (!pad) return;
     const auto now = std::chrono::steady_clock::now();
     const bool used = prospero::wakes_pad(state.buttonFlags, state.lt, state.rt, state.lsX, state.lsY, state.rsX, state.rsY);
+    // The holder's controller is in use, by the guest: SEATS' idle (the Players tab's "no input" alert) goes by it.
+    if (used) input.last_used[h] = now;
     if (!input.game_in_front) {
-        if (!input.pass_waits) {
-            input.pass_waits = true;
-            input.touch[g].clear();
-            ps_pad_neutral(pad);
-            BOOST_LOG(info) << "PS5 virtual pad "sv << g << ": no game in front, its input for another player's controller waits"sv;
-        }
+        wait_for_game(input, g, pad);
         if (used && now - input.pass_waits_told >= prospero::switch_cooldown) {
             input.pass_waits_told = now;
             ps_notify(prospero::pass_waits_text(device_name(input.pass.guest_device())).c_str());
@@ -215,9 +260,9 @@ bool pass_input(input_raw_t &input, int nr, const gamepad_state_t &state) {
         drive(input, nr, state);
         return true;
     }
-    // The holder's input while the guest drives goes to its chords only (the take back); a guest whose request waits
-    // doesn't try to join with its own controller meanwhile.
-    if (input.pass.withheld(nr) || input.pass.waits(nr)) return true;
+    // The holder's input while the guest drives goes to its chords only (the take back); no slot of a guest's device whose
+    // request waits or whose turn runs tries to join with a controller of its own meanwhile.
+    if (input.pass.stays_out(nr, input.owner[nr])) return true;
     // The holder took its controller back: what it held then stays out of the game until it lets go.
     if (input.pass_gate[nr]) {
         const bool used = prospero::wakes_pad(state.buttonFlags, state.lt, state.rt, state.lsX, state.lsY, state.rsX, state.rsY);
@@ -228,27 +273,52 @@ bool pass_input(input_raw_t &input, int nr, const gamepad_state_t &state) {
 
 bool pass_route(input_raw_t &input, int nr, ps_pad *&pad) {
     pad = nullptr;
-    if (input.pass.withheld(nr) || input.pass.waits(nr)) return true;
+    if (input.pass.stays_out(nr, input.owner[nr])) return true;
+    // The one who got the controller at a handover: its touch and motion wait with its buttons until it lets go.
+    if (input.pass_gate[nr]) return true;
     if (!input.pass.drives(nr)) return false;
-    if (input.game_in_front && !input.pass_waits && !input.pass_gate[nr]) pad = input.pads[input.pass.holder()];
+    if (input.game_in_front && !input.pass_waits) pad = input.pads[input.pass.holder()];
     return true;
 }
 
 void pass_tick(input_raw_t &input) {
     const auto now = std::chrono::steady_clock::now();
     apply_pass(input, input.pass.tick(now));
-    for (const int nr : input.pass.asking(now)) apply_pass(input, input.pass.ask(pass_ask(input, nr), now));
-    // Once a second while a request waits or a turn runs: the holder's controller is still there and still plays as the
-    // profile in front. Its going is told where it goes (pass_pad_gone); this is the net under that.
-    if (input.pass.current() == prospero::PassState::idle || now - input.pass_checked < 1s) return;
-    input.pass_checked = now;
+    // A guest device's own Up+Triangle (the driving guest's in a game, or any slot of it while its request waits) asks
+    // nothing: PassControl::ask would drop it, so the console isn't asked about it either.
+    for (const int nr : input.pass.asking(now))
+        if (!input.pass.guest_device_is(input.owner[nr])) apply_pass(input, input.pass.ask(pass_ask(input, nr, now), now));
+    if (input.pass.current() == prospero::PassState::idle) return;
     const int h = input.pass.holder();
+    // The game left the front during a turn: the holder's controller lets go at once of what the guest held. Once a game
+    // is back, the guest's touch and motion go through again, as its buttons do with its next state.
+    if (input.pass.current() == prospero::PassState::guest && input.pads[h]) {
+        if (!input.game_in_front) {
+            wait_for_game(input, input.pass.guest(), input.pads[h]);
+        } else if (std::exchange(input.pass_waits, false)) {
+            BOOST_LOG(info) << "PS5 virtual pad "sv << input.pass.guest()
+                            << ": a game is in front, its input for another player's controller goes through again"sv;
+        }
+    }
+    // Once a second while a request waits or a turn runs: the holder's controller is still there, its device still
+    // streams, and it still plays as the profile in front (prospero::holder_check). Its going is told where it goes
+    // (pass_pad_gone); this is the net under that, and under a controller kept on the console after its stream ended.
+    if (now - input.pass_checked < 1s) return;
+    input.pass_checked = now;
     uint32_t front = 0;
-    if (!input.pads[h]) {
-        pass_pad_gone(input, h);
-    } else if (input.seat[h] && ps_profile_foreground(&front) == 0 && front && front != input.seat[h]) {
+    const bool pad = input.pads[h] != nullptr;
+    if (pad && ps_profile_foreground(&front) != 0) front = 0;
+    switch (prospero::holder_check(pad, streams(input, h), front, pad ? plays_as(input, h) : 0)) {
+    case prospero::HolderCheck::holds: break;
+    case prospero::HolderCheck::pad_gone: pass_pad_gone(input, h); break;
+    case prospero::HolderCheck::left:
+        BOOST_LOG(info) << "PS5 pass: the holder's stream ended, its controller is still on the console"sv;
+        apply_pass(input, input.pass.pad_gone(h));  // the guest lets go of it, and it rests from neutral
+        break;
+    case prospero::HolderCheck::other_front:
         BOOST_LOG(info) << "PS5 pass: another profile is in front than the holder's"sv;
         apply_pass(input, input.pass.pad_gone(h));  // its controller stays: the holder drives it again from neutral
+        break;
     }
 }
 
@@ -257,13 +327,16 @@ void pass_pad_gone(input_raw_t &input, int nr) {
     input.pass_gate[nr] = false;
 }
 
-void pass_slot_gone(input_raw_t &input, int nr) {
-    apply_pass(input, input.pass.slot_gone(nr));
-    input.pass_gate[nr] = input.pass_barred[nr] = false;
+void pass_slot_gone(input_raw_t &input, int nr, bool reconnect) {
+    apply_pass(input, input.pass.slot_gone(nr, reconnect));
+    // Not pass_barred: a slot released from the web page asks again only once it joined (a reconnect isn't a join), and a
+    // freed slot's next client starts without it (alloc_gamepad).
+    input.pass_gate[nr] = false;
 }
 
-std::string pass_hint_for(input_raw_t &input, const std::string &cert) {
+std::string pass_hint_for(input_raw_t &input, const std::string &cert, int nr) {
     if (cert.empty() || !input.game_in_front || input.pass.current() != prospero::PassState::idle) return {};
+    if (!may_ask_from(input, cert, nr)) return {};
     uint32_t front = 0;
     const int h = holder_slot(input, front);
     if (h < 0 || input.owner[h] == cert) return {};

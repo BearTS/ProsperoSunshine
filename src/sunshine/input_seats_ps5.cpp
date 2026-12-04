@@ -349,7 +349,11 @@ seated_t seat_pad(int nr, uint32_t user, ps_pad *&pad) {
 }
 }  // namespace
 
-prospero::Answer controller_at_console_on(const input_raw_t &input, uint32_t user) { return at_console(input).on(user); }
+prospero::Answer controller_at_console_on(const input_raw_t &input, uint32_t user, std::string &note) {
+    const auto console = at_console(input);
+    note = table_note(console, user);
+    return console.on(user);
+}
 
 // The profile "the console's user" is for this device now (prospero::console_user): one of the profiles signed in, less
 // those the host holds for another device, or the console's first profile while none is. user 0, with why in choice,
@@ -375,7 +379,7 @@ static void greet_spectator(const std::string &cert, uint32_t picked) {
             std::lock_guard live(live_input_mutex);
             if (live_input) {
                 std::lock_guard lock(live_input->mutex);
-                hint = pass_hint_for(*live_input, cert);
+                hint = pass_hint_for(*live_input, cert, -1);
             }
         }
         ps_notify(((device.name.empty() ? "This device"s : device.name) + " joined as a spectator (no profile to play as)" +
@@ -877,20 +881,21 @@ pad_open add_pad(input_raw_t &input, int nr, bool host) {
     // every switch_cooldown, not at every try. A device without any profile was told so when its stream started
     // (greet_spectator).
     // A press that is part of asking for the controller (Up+Triangle, input/pass_control.hpp) brings no notice, nor uses up
-    // the wait: its player may be asking. A notice that the device only watches says how to ask while it could (may_ask).
+    // the wait: its player may be asking. A notice that the device only watches says how to ask while it could (may_ask);
+    // a device that may only watch (told so as its stream started) hears only how to ask, while it could.
     const auto tell = [&](std::string_view reason, std::string text, bool may_ask = false) {
         if (prospero::pass::part_of_ask(input.last_state[nr].buttonFlags)) return;
         if (const auto now = std::chrono::steady_clock::now(); now - input.watch_told[nr] >= prospero::switch_cooldown) {
             input.watch_told[nr] = now;
             BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " not added: "sv << reason;
-            if (const std::string hint = may_ask && !text.empty() ? pass_hint_for(input, cert) : std::string(); !hint.empty())
-                text += ". " + hint;
+            if (const std::string hint = may_ask ? pass_hint_for(input, cert, nr) : std::string(); !hint.empty())
+                text = text.empty() ? hint : text + ". " + hint;
             if (!text.empty()) ps_notify(text.c_str());
         }
     };
     using Kind = prospero::JoinPlan::Kind;
     if (plan.kind == Kind::none) {
-        tell("its device has no profile, it may only watch"sv, {});
+        tell("its device has no profile, it may only watch"sv, {}, true);
         return pad_open::watching;
     }
     if (plan.kind == Kind::watch) {

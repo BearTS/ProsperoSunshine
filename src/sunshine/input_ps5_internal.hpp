@@ -218,6 +218,10 @@ struct input_raw_t {
     std::array<bool, MAX_GAMEPADS> pass_gate{}, pass_barred{};
     bool pass_waits = false;
     std::chrono::steady_clock::time_point pass_waits_told{}, pass_checked{};
+    // The running streams' certificates, as poll_pad_output reads them once a second (streaming_known once it did): whether
+    // the holder's device still streams.
+    std::vector<std::string> streaming;
+    bool streaming_known = false;
 };
 
 // A paired device by its certificate: its uuid (what device_profiles.txt goes by) and its name, for notifications.
@@ -275,9 +279,9 @@ bool kbm_sign_in(input_raw_t &input, kbm_t &kbm);
 bool kbm_sits_in(const input_raw_t &input, uint32_t user);
 void close_kbm_of_ended_streams(input_raw_t &input, const std::vector<std::string> &streaming);
 void check_seat_switches(input_raw_t &input);
-// Whether a controller at the console is on this profile, by a read of the console's controller table now. Caller holds
-// input.mutex.
-prospero::Answer controller_at_console_on(const input_raw_t &input, uint32_t user);
+// Whether a controller at the console is on this profile, by a read of the console's controller table now; note: the read's
+// time and, where it can't tell, why (as a pad's log line has it). Caller holds input.mutex.
+prospero::Answer controller_at_console_on(const input_raw_t &input, uint32_t user, std::string &note);
 
 // input_pads_ps5.cpp
 void request_motion(const input_raw_t &input, int nr);
@@ -289,8 +293,8 @@ void close_kbm_without_pad(input_raw_t &input, const std::string &owner);
 
 // input_pass_ps5.cpp: passing the controller between devices (input/pass_control.hpp). Caller holds input.mutex.
 // Whether passing the controller took this state of slot nr's client (the guest's goes into the holder's controller, the
-// holder's goes nowhere while the guest drives, a waiting guest's doesn't try to join): apply_gamepad does nothing more
-// with it then.
+// holder's goes nowhere while the guest drives, no slot of the guest's device tries to join): apply_gamepad does nothing
+// more with it then.
 bool pass_input(input_raw_t &input, int nr, const gamepad_state_t &state);
 // Touch and motion of slot nr: false to go on as usual; true when passing the controller takes them, with the controller
 // they go to, or null to drop them.
@@ -300,16 +304,20 @@ void pass_tick(input_raw_t &input);
 // Slot nr's controller is about to go from the console (taken off, benched, switching profile): a request or turn it
 // holds for ends.
 void pass_pad_gone(input_raw_t &input, int nr);
-// Slot nr goes (its stream left, or another stream of its device takes it over): a request or turn of it ends.
-void pass_slot_gone(input_raw_t &input, int nr);
+// Slot nr goes (its stream left, or another stream of its device takes it over: reconnect): a request or turn of it ends.
+void pass_slot_gone(input_raw_t &input, int nr, bool reconnect = false);
 // "To ask <holder> for the controller, hold Up+Triangle 2 s" while the device with this certificate could ask, else "".
-std::string pass_hint_for(input_raw_t &input, const std::string &cert);
+// nr: the slot that is about to watch, -1 for the device as a whole (its stream starting).
+std::string pass_hint_for(input_raw_t &input, const std::string &cert, int nr);
 
 // input_kbm_ps5.cpp
 // Whether the input this thread passes on is what a client sent (a packet of its stream, patch 0022), not a state
 // Sunshine made up itself: its timer for a held Select, a session's reset.
 bool input_from_client();
 void close_own_kbm(input_raw_t &input, const std::string &owner);
+// Lets go of what a device's own keyboard and mouse hold where they sit in this profile (0: wherever they sit), keeping
+// them on the console: for the holder's at a handover when its controller is passed (input_pass_ps5.cpp).
+void let_go_kbm(input_raw_t &input, const std::string &owner, uint32_t user);
 void close_keyboard_mouse(input_raw_t &input);
 void release_keyboard_ps(input_raw_t &input);
 void type_texts(input_raw_t &input);

@@ -163,7 +163,11 @@ static void poll_pad_output(std::stop_token stop, input_raw_t *input) {
         }
         {
             std::lock_guard lock(input->mutex);
-            if (streaming) close_kbm_of_ended_streams(*input, *streaming);
+            if (streaming) {
+                close_kbm_of_ended_streams(*input, *streaming);
+                input->streaming = *streaming;  // passing the controller: the holder's device still streams (pass_tick)
+                input->streaming_known = true;
+            }
             if (front) input->game_in_front = *front;
             any_pad = std::any_of(input->pads.begin(), input->pads.end(), [](const ps_pad *pad) { return pad != nullptr; });
             check_seat_switches(*input);

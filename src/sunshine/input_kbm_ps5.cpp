@@ -113,6 +113,9 @@ bool input_from_client() { return input_owner && *input_owner; }
 //   opens them (`vk`, opens_console_menu: Print Screen the Create menu, Pause the control center) gets none, and while no
 //   game is in front nothing does. They go then, which lets go of everything, and come back seated with the next use once
 //   a game is in front; a press meanwhile tells the player why, as for a pad (hold_back).
+// - Passing the controller (input/pass_control.hpp, kbm_withheld): while a guest drives the holder's controller, the
+//   holder's device's keyboard and mouse where they go with that controller get none but releases. They let go of what
+//   they held at the handover (let_go_kbm), so nothing stays down through the turn.
 // prospero::kbm_route and prospero::kbm_menus decide. Its profiles, the menus and the profile without a controller are
 // read at most once a second. nudge: Sunshine's nudge of the pointer, which alone adds nothing. Caller holds input.mutex.
 static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0, bool nudge = false) {
@@ -135,6 +138,7 @@ static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0, b
             user = input.seat[nr];
             first = nr;
         }
+    if (input.pass.kbm_withheld(cert, user ? first : -1, release)) return nullptr;
     // None of its controllers sits in a profile: where its first one would (padless_kbm_seat), looked at once a second at
     // most, for whichever thread passes its input on (under input.mutex). Nothing is signed in here: the first device
     // added signs it in (kbm_sign_in). A release, or the nudge without keyboard and mouse of its own yet, goes to those it
@@ -337,6 +341,30 @@ static void send_mouse(kbm_t &kbm, ps_mouse *mouse, int dx, int dy, int8_t wheel
         dy -= y;
         wheel = tilt = 0;
     } while (dx || dy);
+}
+
+void let_go_kbm(input_raw_t &input, const std::string &owner, uint32_t user) {
+    for (auto &kbm : input.own) {
+        if (owner.empty() || kbm->owner != owner || (user && kbm->user != user)) continue;
+        const bool keys = !kbm->keys.empty() || !kbm->text.idle();
+        const bool buttons = kbm->mouse_buttons != 0;
+        kbm->keys.clear();
+        kbm->text.clear();
+        kbm->text_cut = false;
+        kbm->mouse_buttons = 0;
+        kbm->wheel.clear();
+        kbm->tilt.clear();
+        kbm->pointer.reset();
+        if (keys && kbm->keyboard) {
+            hold_from(kbm->key_down_at);
+            send_keys(*kbm);
+        }
+        if (buttons && kbm->mouse) {
+            hold_from(kbm->button_down_at);
+            send_mouse(*kbm, kbm->mouse, 0, 0);
+        }
+        if (keys || buttons) BOOST_LOG(info) << "PS5 input: a device's own keyboard and mouse let go of what they held"sv;
+    }
 }
 
 void move_mouse(input_t &input, int deltaX, int deltaY) {

@@ -90,6 +90,16 @@ int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_
         // controller on the host's, is a guest (pad_roles.hpp). Each plays as a profile of its device (add_pad): the
         // console asks nobody who uses a controller. The role is the device's from the start; a guest's pad only opens
         // on its first use, as a client may announce one that never sends anything (gamepad_map.hpp, wakes_pad).
+        // A controller of a device whose request for another player's controller waits, or whose turn runs, doesn't join
+        // meanwhile (input/pass_control.hpp, stays_out): it watches, and a press after the turn tries again.
+        if (input->pass.guest_device_is(owner)) {
+            input->waiting[id.globalIndex] = input->spectating[id.globalIndex] = true;
+            input->watch_tried[id.globalIndex] = std::chrono::steady_clock::now();
+            BOOST_LOG(info) << "PS5 virtual pad "sv << id.globalIndex
+                            << " announced; its device asked for another player's controller, it watches"sv;
+            request_motion(*input, id.globalIndex);
+            return 0;
+        }
         const bool host = input->roles.attach(id.globalIndex, owner);
         // No device ids in the log: it goes into the report people post.
         if (!host) {
@@ -114,7 +124,7 @@ int rebind_gamepad(input_t &input, const gamepad_id_t &id, feedback_queue_t feed
     const uint32_t picked = gamepad_picked(feedback);
     std::lock_guard lock(input->mutex);
     // Another stream of its device takes the slot over, as at a reconnect: a request or turn of it ends.
-    pass_slot_gone(*input, nr);
+    pass_slot_gone(*input, nr, true);
     // The stream taking up its device's last one may have been started for another profile, or for none while the pad sits
     // in a profile its device may no longer play as without one picked (prospero::handover_keeps): the pad goes, and a
     // press adds it anew, in the profile it gets now. Its device's own keyboard and mouse sat where its first pad played.
