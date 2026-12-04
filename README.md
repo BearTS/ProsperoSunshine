@@ -173,6 +173,26 @@ virtual one next to the real one, the on-screen controls) doesn't appear on the 
 Moonlight with both controllers connected, not two clients. Measured here with the test client (two pads on one device),
 and a contributor played with two controllers on one Moonlight client on 10.20.
 
+**Passing the controller:** a friend whose stream only watches can take turns with the player whose controller the game
+reads, on the same character, profile and saves, as when you hand someone the controller on the couch (an idea and design
+of a contributor, issue 71). Any device whose stream only watches may ask, also one set to watch only, but not a second
+controller of the player's own device. All by button position, on any controller:
+
+- The friend holds **Up+Triangle** for 2 seconds to ask. The console says who asks.
+- The player holds **Up+Square** for 3 seconds to accept, or taps **Down+Square** to decline. Both still reach the game,
+  so pause it first if they do something there. A hold that began before the request doesn't count.
+- The friend then plays the player's controller: the game sees the same controller, and rumble and trigger effects go to
+  the friend. The player taps **Up+Square** any time to take it back; that tap never reaches the game.
+- One request at a time, 90 seconds to answer, then it expires. Each device asks at most once every 90 seconds, counted
+  from its request.
+- The friend gets no PS or Create (whatever **PS for all players** says), can't switch profiles, and plays nothing while
+  no game is in front. If the friend leaves, the player has the controller back at once; if the player leaves, the turn
+  ends.
+
+The web page's Players tab shows a waiting request with **Accept** and **Decline**, and a passed controller with **Take
+back**. When a controller at the console holds the game (a DualSense in the room), it can't be passed yet: the host
+can't read its buttons, and it never takes a controller away from someone in the room. Not tried on a console yet.
+
 **Only the host has PS and Create.** The host is the device whose controller came first while no other was connected; its
 controller plays as the console's user. Every other player is a guest who can only play: their PS and Create presses are
 ignored, also the "hold Select" PS, so a guest can't leave your game, open the control center, reach the console's settings

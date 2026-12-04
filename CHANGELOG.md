@@ -14,8 +14,22 @@ freely; and, with the bind delayed on purpose, a controller bound late going off
 tried yet: the games and the plain "PS5 Screen" beside the cards for those devices, 13.00, and Moonlight clients other
 than the one for Windows.
 
+### Added
+
+- **Passing the controller between devices** (issue 71, the idea and its design by a contributor): a device whose stream
+  only watches holds Up+Triangle for 2 s to ask for the controller the game reads; its player holds Up+Square for 3 s to
+  accept or taps Down+Square to decline, and taps Up+Square to take it back at any time. The friend's input then drives
+  the player's own controller on the console, in the player's profile, and rumble and trigger effects go to the friend;
+  nothing on the console changes. One request at a time, 90 s to answer, one request per device per 90 s. The friend
+  never gets PS or Create, can't switch profiles, and waits while no game is in front. The Players tab shows the request
+  with Accept and Decline, and the passed controller with Take back; `SEATS` has a `pass` line, and the control socket a
+  `PASS` command. Not yet when the game's controller is one at the console (a DualSense in the room). Not tried on a
+  console yet.
+
 ### Changed
 
+- **A profile switch says "<old> switched to <new>"**, no longer "passed the controller to", which now means passing it
+  to another device.
 - **The profile is picked in Moonlight, and the console no longer asks "Who's using this controller?".** Whoever answered
   that question from a stream could pick the profile someone in the room was playing as, and the console then took it
   from them: their controller was disconnected, and once it was back the game still answered only the stream's, until
