@@ -281,25 +281,28 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     // The console's controller table: a read gone by has fewer than 16 controllers, each once, with a real id; per profile
     // it counts none of the host's own. Where it can't be gone by, every join is decided as before it; a controller at the
-    // console on a profile keeps everyone out of it.
+    // console on a profile keeps everyone out of it. From the input's start, by its own reader: the events above use up
+    // what a seed has long before they end.
     {
+        FuzzedDataProvider table_in(data, size);
         const uint32_t users[] = {0x1ea2f4d9, 0x1ea2f4da, 0, 0xffffffffu};
         std::vector<TableEntry> entries;
-        const size_t filled = in.ConsumeIntegralInRange<size_t>(0, 17);
+        const size_t filled = table_in.ConsumeIntegralInRange<size_t>(0, 17);
         for (size_t i = 0; i < filled; ++i) {
             TableEntry entry;
-            entry.device = in.ConsumeBool() ? in.ConsumeIntegralInRange<uint64_t>(0, 4) : in.ConsumeIntegral<uint64_t>();
-            entry.type = in.ConsumeIntegralInRange<uint32_t>(0, 2);
-            entry.owner = users[in.ConsumeIntegralInRange<size_t>(0, 3)];
-            entry.owner_now = in.ConsumeBool() ? entry.owner : users[in.ConsumeIntegralInRange<size_t>(0, 3)];
-            entry.owner_rc = in.ConsumeBool() ? 0 : in.ConsumeIntegral<int>();
+            entry.device =
+                table_in.ConsumeBool() ? table_in.ConsumeIntegralInRange<uint64_t>(0, 4) : table_in.ConsumeIntegral<uint64_t>();
+            entry.type = table_in.ConsumeIntegralInRange<uint32_t>(0, 2);
+            entry.owner = users[table_in.ConsumeIntegralInRange<size_t>(0, 3)];
+            entry.owner_now = table_in.ConsumeBool() ? entry.owner : users[table_in.ConsumeIntegralInRange<size_t>(0, 3)];
+            entry.owner_rc = table_in.ConsumeBool() ? 0 : table_in.ConsumeIntegral<int>();
             entries.push_back(entry);
         }
-        const int count = in.ConsumeIntegralInRange<int>(-2, 18);
+        const int count = table_in.ConsumeIntegralInRange<int>(-2, 18);
         const ControllerTable table = controller_table(count, entries);
         std::vector<uint64_t> own;
-        for (size_t i = 0, n = in.ConsumeIntegralInRange<size_t>(0, 3); i < n; ++i)
-            own.push_back(in.ConsumeIntegralInRange<uint64_t>(0, 4));
+        for (size_t i = 0, n = table_in.ConsumeIntegralInRange<size_t>(0, 3); i < n; ++i)
+            own.push_back(table_in.ConsumeIntegralInRange<uint64_t>(0, 4));
         if (table.known()) {
             FUZZ_CHECK(count >= 0 && count < controller_table_size && table.controllers.size() == static_cast<size_t>(count));
             std::set<uint64_t> ids;
@@ -320,8 +323,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         }
         FUZZ_CHECK(total <= static_cast<int>(table.controllers.size()));
 
-        const ProfileUse use{in.ConsumeBool(), static_cast<Answer>(in.ConsumeIntegralInRange<int>(0, 2)), in.ConsumeBool(),
-                             in.ConsumeBool(), static_cast<Answer>(in.ConsumeIntegralInRange<int>(0, 2))};
+        const ProfileUse use{table_in.ConsumeBool(), static_cast<Answer>(table_in.ConsumeIntegralInRange<int>(0, 2)),
+                             table_in.ConsumeBool(), table_in.ConsumeBool(),
+                             static_cast<Answer>(table_in.ConsumeIntegralInRange<int>(0, 2))};
         for (const bool card : {false, true}) {
             const JoinBlock block = join_block(use, card);
             if (use.at_console == Answer::unknown) {
