@@ -45,7 +45,7 @@ src/sunshine/audio_ps5.cpp|if (const auto line = hub_.meter.line(now, static_cas
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(info) << "PS5 virtual "sv << what << " of a device's profile seated ("sv << text << ')';
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(info) << "PS5 virtual "sv << what << " attached"sv << (kbm.user ? " in its device's profile"sv : ""sv);
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(error) << "PS5 virtual "sv << what << " failed: "sv << rc;
-src/sunshine/input_seats_ps5.cpp|BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " attached in its device's profile"sv << (host ? " as the host's controller"sv : ""sv) << (plan.kind == Kind::console_user ? ", the console's user"sv : ""sv) << " (added in "sv << add_us << " us, bound "sv << bind_us << " us later, "sv << waits << " bus waits)"sv;
+src/sunshine/input_seats_ps5.cpp|BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " attached in its device's profile"sv << (host ? " as the host's controller"sv : ""sv) << (plan.kind == Kind::console_user ? ", the console's user"sv : ""sv) << " (added in "sv << add_us << " us, bound "sv << bind_us << " us later, "sv << waits << " bus waits, "sv << table_note(console) << ')';
 src/sunshine/input_seats_ps5.cpp|BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " not added: "sv << reason;
 src/sunshine/input_ps5.cpp|BOOST_LOG(info) << (raw->user ? "PS5 input: virtual pads ready"sv : "PS5 input: no user for virtual pads"sv);
 src/sunshine/input_kbm_ps5.cpp|BOOST_LOG(warning) << "PS5 virtual "sv << what << " of a device's profile not seated ("sv << rc << "), so it was removed"sv;

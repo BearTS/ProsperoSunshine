@@ -434,6 +434,18 @@ input_t input() {
                 ? "PS5 input: libSceMbus is up, pads are seated in their profiles"sv
                 : "PS5 input: libSceMbus isn't up; no pad is seated in a profile until it is (tried again before each pad)"sv);
     ps_diag_log("ProsperoSunshine: host profile_bind=%s\n", bind_ready ? "ready" : "down");
+    // The console's controller table (profile_seat.h): where it can be read, a profile with a controller at the console on
+    // it is in use and one signed in there without one is free; where it can't, a profile someone else signed in counts as
+    // in use, as before. unsupported: its call didn't match on this firmware, for the rest of the process. down: libSceMbus
+    // isn't up yet; it is checked when it comes up.
+    const int table = ps_controller_table_ready();
+    const char *table_state = table > 0 ? "ready" : table == 0 ? "unsupported" : "down";
+    BOOST_LOG(info) << "PS5 input: controller_table="sv << table_state
+                    << (table > 0 ? ": a profile counts as in use while a controller at the console is on it"sv
+                        : table == 0
+                            ? ": its call doesn't match on this firmware; a profile signed in by someone else counts as in use"sv
+                            : ": libSceMbus isn't up yet; until it is, a profile signed in by someone else counts as in use"sv);
+    ps_diag_log("ProsperoSunshine: host controller_table=%s\n", table_state);
     // The app's "PS for all players" (off by default). Sunshine doesn't know the key and leaves it alone.
     const auto settings = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
     const auto all = settings.find("ps_button_all_players");

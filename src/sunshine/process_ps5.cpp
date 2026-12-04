@@ -555,20 +555,16 @@ int fixed_screen_target(const std::string &cert, const prospero::ProfileSet &pro
 }
 
 // Whether a profile's card says "Spectator only" for this device: what its first controller would find (prospero::join_block
-// in add_pad). Someone else has the profile: a controller of another device plays as it, or it is signed in on the console
-// and the host didn't sign it in, so a controller in the room may play as it. While the console doesn't say, it counts as
-// in use. The same for a device with a list and for one that can choose freely.
+// in add_pad, through prospero::card_busy). Someone else has the profile: a controller of another device plays as it, a
+// controller at the console is on it (the console's controller table, read at most once a second for the cards), or,
+// where that table can't be read, it is signed in on the console and the host didn't sign it in. While the console doesn't
+// say, it counts as in use. The same for a device with a list and for one that can choose freely.
 bool profile_busy(const ScreenProfiles &profiles, uint32_t user, const prospero::SeatFacts &seats) {
-    for (const auto &pad : seats.pads) {
-        if (prospero::plays_as(pad) == user && pad.uuid != profiles.uuid) return true;
-    }
-    for (const auto &profile : seats.profiles) {
-        // A profile the host holds for another device, in its grace, is that device's (prospero::join_block for a card);
-        // a kept one is nobody's.
-        if (profile.id == user)
-            return profile.signed_in < 0 || (profile.signed_in > 0 && (profile.host == prospero::ProfileFacts::Host::none ||
-                                                                       prospero::held_for_other_device(profile, profiles.uuid)));
-    }
+    bool other_device_plays = false;
+    for (const auto &pad : seats.pads)
+        if (prospero::plays_as(pad) == user && pad.uuid != profiles.uuid) other_device_plays = true;
+    for (const auto &profile : seats.profiles)
+        if (profile.id == user) return prospero::card_busy(profile, profiles.uuid, other_device_plays);
     return true;
 }
 
