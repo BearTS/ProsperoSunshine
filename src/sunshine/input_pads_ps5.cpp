@@ -167,6 +167,7 @@ void forget_pad_state(input_raw_t &input, int nr) {
     input.keyboard_ps_until[nr] = {};
     input.unseated_since[nr] = {};
     input.unseated_told[nr] = false;
+    input.pass_gate[nr] = false;  // what its client held at a handover no longer meets that pad
     // The X held on it for the console's welcome screen (close_welcome) went with it: its release must not reach a later
     // pad in the slot.
     if (input.welcome_pressed == nr) input.welcome_pressed = -1;
@@ -275,13 +276,14 @@ static void hold_back(input_raw_t &input, int nr, const gamepad_state_t &state) 
 }
 
 // A client's controller state, with PS held on top while its device's keys hold it (keyboard_ps). Caller holds input.mutex.
-void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_state) {
+void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_state, bool pad_state) {
     gamepad_state_t state = client_state;
     if (input->keyboard_ps[nr]) state.buttonFlags |= HOME;
     const bool used = prospero::wakes_pad(state.buttonFlags, state.lt, state.rt, state.lsX, state.lsY, state.rsX, state.rsY);
     if (used) input->last_used[nr] = std::chrono::steady_clock::now();
     // Passing the controller (input_pass_ps5.cpp): before a watching slot's try to join, as a guest's slot watches.
-    if (pass_input(*input, nr, state)) return;
+    // Its chords and gates see what the client's controller sent only: not the keyboard's PS on top of its last state.
+    if (pass_input(*input, nr, pad_state ? client_state : state, pad_state && input_from_client())) return;
     if (input->waiting[nr]) {
         // input/pad_release.hpp decides, and its tests run these same calls: a press of the client's own adds the
         // controller (for one taken off while something was held, only after letting go); a slot that watches or was
@@ -389,7 +391,12 @@ void gamepad_touch(input_t &input, const gamepad_touch_t &touch) {
     }
     // The touchpad moves the pointer of some of the console's screens.
     ps_pad *pad = routed ? passed : pad_for_input(*input, nr);
-    if (!pad) return;
+    if (!pad) {
+        // Passing the controller holds it back (the holder's while the guest drives, the gate after a handover, no game
+        // in front): a finger down meanwhile stays out until it lifts, so its moves don't come back as a new contact.
+        if (routed) fingers.drop(touch.eventType, touch.pointerId);
+        return;
+    }
     if (!fingers.update(touch.eventType, touch.pointerId, touch.x, touch.y)) return;
     std::array<ps_pad_touch, 2> points{};
     for (int i = 0; i < fingers.count(); i++) {

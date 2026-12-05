@@ -17,6 +17,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 
 using namespace prospero;
 using clock_type = std::chrono::steady_clock;
@@ -62,6 +63,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         // A guest driving another player's controller never sends PS or Create (pass_control.hpp).
         FUZZ_CHECK((guest_buttons(flags) & (moonlight::home | moonlight::back)) == 0 && (guest_buttons(flags) & ~flags) == 0);
         (void)wakes_pad(flags, lt, rt, lx, ly, rx, ry);
+        // What wakes a pad is held at a handover as well (the gate is the stricter one).
+        if (wakes_pad(flags, lt, rt, lx, ly, rx, ry)) FUZZ_CHECK(handover_holds(flags, lt, rt, lx, ly, rx, ry));
         (void)holds_switch(flags, lt, rt);
         (void)has_touchpad(in.ConsumeIntegral<uint16_t>(), flags);
 
@@ -118,8 +121,22 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     {
         PadTouch touch;
         for (int i = 0; i < 300 && in.remaining_bytes() > 0; ++i) {
-            const auto event = static_cast<uint8_t>(in.ConsumeIntegralInRange<int>(0, 8));
-            (void)touch.update(event, in.ConsumeIntegralInRange<uint32_t>(0, 4), some_float(in), some_float(in));
+            // 9: a handover keeps the fingers down out (hold_out); 10 and 11: a finger's move or lift that reaches no pad
+            // (drop). A finger kept out changes nothing until it lifts or goes down anew.
+            const auto event = static_cast<uint8_t>(in.ConsumeIntegralInRange<int>(0, 11));
+            if (event == 9) {
+                touch.hold_out();
+                FUZZ_CHECK(touch.count() == 0);
+            } else if (event >= 10) {
+                const auto pointer = in.ConsumeIntegralInRange<uint32_t>(0, 4);
+                touch.drop(event == 10 ? moonlight::touch_move : moonlight::touch_up, pointer);
+                if (event == 10) {
+                    const uint8_t before = touch.count();
+                    FUZZ_CHECK(!touch.update(moonlight::touch_move, pointer, 0.5f, 0.5f) && touch.count() == before);
+                }
+            } else {
+                (void)touch.update(event, in.ConsumeIntegralInRange<uint32_t>(0, 4), some_float(in), some_float(in));
+            }
             FUZZ_CHECK(touch.count() <= 2);
             for (uint8_t k = 0; k < touch.count(); ++k) {
                 const TouchPoint &p = touch.points()[k];
@@ -434,8 +451,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     // Passing the controller (pass_control.hpp): any order of states, the clock, requests, the web page's answers and
     // controllers going. Never two drivers, a guest drives only after an accept (by a hold that began after the request
-    // and lasted 3 s, or the web page's), a tap counts only when its press began after what it answers, a take back always
-    // works, and a request never outlives its 90 s.
+    // and lasted 3 s, complete at or before the request's deadline, or the web page's at or before it), a tap counts only
+    // when its press began after what it answers and came by the deadline, a take back always works, a request never
+    // outlives its 90 s, and it expires only after them.
     {
         // Its own reader of the whole input, as the blocks above use up the shared one: a turn needs a long run of steps.
         FuzzedDataProvider pass_in(data, size);
@@ -449,28 +467,49 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         clock_type::time_point turn_at{};  // when the turn began
         // Each slot's Up+Square and Down+Square as their client sent them, kept here apart from Chord: when a press of one
         // of their buttons began (from none down), and since when the chord alone has been down.
+        // ended: the last stretch of the chord alone that ended (a hold let go between two looks still counts).
         struct Seen {
             uint32_t bits;
             std::array<std::optional<clock_type::time_point>, 4> first{}, full{};
+            std::array<std::optional<std::pair<clock_type::time_point, clock_type::time_point>>, 4> ended{};
             void update(std::size_t nr, uint32_t buttons, clock_type::time_point at) {
                 if (nr >= 4) return;
                 const uint32_t mine = buttons & bits;
+                const bool alone = mine == bits && !(buttons & pass::chord_buttons & ~bits);
+                if (full[nr] && !alone) ended[nr] = std::pair{*full[nr], at};
                 if (!mine) {
                     first[nr].reset();
                     full[nr].reset();
                     return;
                 }
                 if (!first[nr]) first[nr] = at;
-                if (mine == bits && !(buttons & pass::chord_buttons & ~bits)) {
+                if (alone) {
                     if (!full[nr]) full[nr] = at;
                 } else {
                     full[nr].reset();
                 }
             }
             void clear(std::size_t nr) {
-                if (nr < 4) first[nr].reset(), full[nr].reset();
+                if (nr < 4) first[nr].reset(), full[nr].reset(), ended[nr].reset();
             }
         } give{pass::give_chord}, decline{pass::decline_chord};
+        // An accept by the holder's hold: Up+Square alone since after the request, for 3 s, complete by the deadline (now,
+        // or a stretch that ended since).
+        const auto hold_accepts = [&](int holder, std::optional<clock_type::time_point> request) {
+            if (!request || holder < 0 || holder >= 4) return false;
+            const auto deadline = *request + pass::answer_time;
+            const auto counts = [&](clock_type::time_point from, clock_type::time_point until) {
+                return from >= *request && until - from >= pass::accept_hold && from + pass::accept_hold <= deadline;
+            };
+            const auto h = static_cast<std::size_t>(holder);
+            return (give.full[h] && counts(*give.full[h], now)) ||
+                   (give.ended[h] && counts(give.ended[h]->first, give.ended[h]->second));
+        };
+        // The clock's end of a request: only past its deadline.
+        const auto expired_in_time = [&](const PassStep &step, std::optional<clock_type::time_point> request) {
+            if (step.notice && *step.notice == PassNotice::expired)
+                FUZZ_CHECK(request && now > *request + pass::answer_time && step.hand == PassStep::Hand::none);
+        };
         const auto check = [&](const PassStep &step, PassState before) {
             if (step.hand == PassStep::Hand::to_guest) {
                 FUZZ_CHECK(before == PassState::pending && !turn);
@@ -513,12 +552,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 const auto give_first = slot < 4 ? give.first[slot] : std::nullopt;
                 const auto decline_first = slot < 4 ? decline.first[slot] : std::nullopt;
                 const auto request = asked_at;
+                const int holder = pass.holder();
                 give.update(slot, buttons, now);
                 decline.update(slot, buttons, now);
                 const PassStep step = pass.state(slot, buttons, now);
                 if (step.notice && *step.notice == PassNotice::taken_back) FUZZ_CHECK(give_first && *give_first >= turn_at);
                 if (step.notice && *step.notice == PassNotice::declined)
-                    FUZZ_CHECK(request && decline_first && *decline_first >= *request);
+                    FUZZ_CHECK(request && decline_first && *decline_first >= *request && now <= *request + pass::answer_time);
+                // Any client's state is a look at the clock too: an accept there is the holder's hold.
+                if (step.hand == PassStep::Hand::to_guest) FUZZ_CHECK(hold_accepts(holder, request));
+                expired_in_time(step, request);
                 check(step, was);
             };
             switch (pass_in.ConsumeIntegralInRange<int>(0, 7)) {
@@ -532,14 +575,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 const auto request = asked_at;
                 const int holder = pass.holder();
                 const PassStep step = pass.tick(now);
-                // The holder's hold accepted: Up+Square alone down since after the request, for 3 s.
-                if (step.hand == PassStep::Hand::to_guest) {
-                    const auto &full = give.full[static_cast<std::size_t>(holder)];
-                    FUZZ_CHECK(request && full && *full >= *request && now - *full >= pass::accept_hold);
-                }
+                // The holder's hold accepted: Up+Square alone down since after the request, for 3 s, complete by the
+                // deadline. A late accept (one the poll saw only after the deadline, complete after it) fails here.
+                if (step.hand == PassStep::Hand::to_guest) FUZZ_CHECK(hold_accepts(holder, request));
+                expired_in_time(step, request);
                 check(step, before);
                 // A request never waits beyond its 90 s.
-                if (before == PassState::pending && asked_at && now - *asked_at >= pass::answer_time)
+                if (before == PassState::pending && request && now - *request > pass::answer_time)
                     FUZZ_CHECK(pass.current() != PassState::pending);
                 break;
             }
@@ -549,7 +591,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 asked.slot = pass_in.ConsumeIntegralInRange<int>(-1, 4);
                 asked.device = devices[pass_in.ConsumeIntegralInRange<std::size_t>(0, 3)];
                 asked.watches = pass_in.ConsumeBool();
-                asked.holder_kind = static_cast<PassAsk::Holder>(pass_in.ConsumeIntegralInRange<int>(0, 3));
+                asked.holder_kind = static_cast<PassAsk::Holder>(pass_in.ConsumeIntegralInRange<int>(0, 4));
                 asked.holder = pass_in.ConsumeIntegralInRange<int>(-1, 4);
                 asked.holder_device = devices[pass_in.ConsumeIntegralInRange<std::size_t>(0, 3)];
                 for (const int slot : pass.asking(now)) FUZZ_CHECK(slot >= 0 && slot < 4);
@@ -557,13 +599,27 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 check(step, before);
                 if (step.notice && *step.notice == PassNotice::asked)
                     FUZZ_CHECK(asked.watches && !asked.device.empty() && asked.device != asked.holder_device &&
-                               asked.slot != asked.holder);
+                               asked.slot != asked.holder && asked.holder_kind == PassAsk::Holder::stream);
+                // A refusal (a controller at the console, both, unknown, nobody) starts nothing and no wait.
+                if (asked.holder_kind != PassAsk::Holder::stream)
+                    FUZZ_CHECK(step.hand == PassStep::Hand::none && pass.current() == before);
                 break;
             }
             case 4: {
                 PassAnswer result{};
                 const auto action = static_cast<PassAction>(pass_in.ConsumeIntegralInRange<int>(0, 2));
-                check(pass.answer(action, devices[pass_in.ConsumeIntegralInRange<std::size_t>(0, 3)], result, now), before);
+                const auto request = asked_at;
+                const int holder = pass.holder();
+                const PassStep step = pass.answer(action, devices[pass_in.ConsumeIntegralInRange<std::size_t>(0, 3)], result, now);
+                // The web page's accept or decline counts at or before the deadline; after it the request expired (or the
+                // holder's hold, complete by then, had accepted).
+                if (step.hand == PassStep::Hand::to_guest)
+                    FUZZ_CHECK(hold_accepts(holder, request) ||
+                               (result == PassAnswer::done && request && now <= *request + pass::answer_time));
+                if (step.notice && *step.notice == PassNotice::declined) FUZZ_CHECK(request && now <= *request + pass::answer_time);
+                if (result == PassAnswer::expired) FUZZ_CHECK(step.notice && *step.notice == PassNotice::expired);
+                expired_in_time(step, request);
+                check(step, before);
                 (void)pass_answer_line(action, result);
                 break;
             }

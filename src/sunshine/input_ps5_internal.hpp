@@ -217,12 +217,16 @@ struct input_raw_t {
     prospero::PassControl<MAX_GAMEPADS> pass;
     std::array<bool, MAX_GAMEPADS> pass_gate{}, pass_barred{};
     bool pass_waits = false;
+    // The profile the holder's controller plays as, the one in front when the request came (0 while idle): SEATS' pass
+    // line, and where the guest's keyboard and mouse don't go.
+    uint32_t pass_as = 0;
     std::chrono::steady_clock::time_point pass_waits_told{}, pass_checked{};
     // The running streams' certificates, as poll_pad_output reads them once a second (streaming_known once it did): whether
     // the holder's device still streams.
     std::vector<std::string> streaming;
     bool streaming_known = false;
     int pass_left_looks = 0;  // the holder's device seen not streaming at that many looks in a row (pass_tick)
+    int pass_nobody_looks = 0;  // the holder's controller seen given to nobody at that many looks in a row (pass_tick)
 };
 
 // A paired device by its certificate: its uuid (what device_profiles.txt goes by) and its name, for notifications.
@@ -288,15 +292,17 @@ prospero::Answer controller_at_console_on(const input_raw_t &input, uint32_t use
 void request_motion(const input_raw_t &input, int nr);
 std::optional<prospero::MenuProfiles> menu_profiles();
 prospero::MenuAccess pad_menu_access(input_raw_t &input, int nr);  // caller holds input.mutex
-void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_state);
+// pad_state: the state came from its client's controller (false: the keyboard's PS on top of the last one, keyboard_ps).
+void apply_gamepad(input_raw_t *input, int nr, const gamepad_state_t &client_state, bool pad_state = true);
 void forget_pad_state(input_raw_t &input, int nr);
 void close_kbm_without_pad(input_raw_t &input, const std::string &owner);
 
 // input_pass_ps5.cpp: passing the controller between devices (input/pass_control.hpp). Caller holds input.mutex.
 // Whether passing the controller took this state of slot nr's client (the guest's goes into the holder's controller, the
 // holder's goes nowhere while the guest drives, no slot of the guest's device tries to join): apply_gamepad does nothing
-// more with it then.
-bool pass_input(input_raw_t &input, int nr, const gamepad_state_t &state);
+// more with it then. real: its client's controller sent it (only those count for the chords and the handover's gate; not
+// Sunshine's own states, nor the last state again with the keyboard's PS on top).
+bool pass_input(input_raw_t &input, int nr, const gamepad_state_t &state, bool real);
 // Touch and motion of slot nr: false to go on as usual; true when passing the controller takes them, with the controller
 // they go to, or null to drop them.
 bool pass_route(input_raw_t &input, int nr, ps_pad *&pad);
@@ -317,8 +323,12 @@ std::string pass_hint_for(input_raw_t &input, const std::string &cert, int nr);
 bool input_from_client();
 void close_own_kbm(input_raw_t &input, const std::string &owner);
 // Lets go of what a device's own keyboard and mouse hold where they sit in this profile (0: wherever they sit), keeping
-// them on the console: for the holder's at a handover when its controller is passed (input_pass_ps5.cpp).
+// them on the console, and of the text they still had to type: for the holder's at a handover when its controller is
+// passed, and the guest's in the holder's profile (input_pass_ps5.cpp).
 void let_go_kbm(input_raw_t &input, const std::string &owner, uint32_t user);
+// Forgets where the keyboard and mouse of the device with this certificate went while none of its controllers sat in a
+// profile (looked at once a second at most): the next use looks again.
+void forget_padless_route(const std::string &cert);
 void close_keyboard_mouse(input_raw_t &input);
 void release_keyboard_ps(input_raw_t &input);
 void type_texts(input_raw_t &input);

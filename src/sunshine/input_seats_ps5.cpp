@@ -1160,6 +1160,7 @@ static bool switch_seat(input_raw_t &input, int nr, std::size_t &round) {
     ps_pad_close(input.pads[nr]);
     removed_device();
     input.pads[nr] = nullptr;
+    input.pass_gate[nr] = false;  // that pad went: what its client held at a handover doesn't meet the next
     input.seat[nr] = 0;
     input.colors[nr] = {};
     input.triggers[nr] = {};

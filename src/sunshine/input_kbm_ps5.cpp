@@ -96,6 +96,20 @@ void set_input_owner(const feedback_queue_t *feedback_queue) { input_owner = fee
 
 bool input_from_client() { return input_owner && *input_owner; }
 
+// Where a device's keyboard and mouse go while none of its controllers sits in a profile (padless_kbm_seat), by device,
+// looked at once a second at most; ones not looked at for a minute go. Under input.mutex.
+namespace {
+struct padless_t {
+    uint32_t picked = 0, user = 0;
+    bool shared = false, sign_in = false;
+    std::chrono::steady_clock::time_point at{};
+};
+std::map<std::string, padless_t> padless;
+bool guest_kbm_told = false;  // the log said once that a guest's keyboard and mouse stay out (until no request or turn)
+}  // namespace
+
+void forget_padless_route(const std::string &cert) { padless.erase(cert); }
+
 // Which keyboard and mouse on the console the input this thread passes on gets: the one rule, asked only by the seven
 // ways in below (they get null and drop the input).
 // - A stream's device, whatever its profiles: its own, seated in the profile its first controller plays as. The console
@@ -115,7 +129,11 @@ bool input_from_client() { return input_owner && *input_owner; }
 //   a game is in front; a press meanwhile tells the player why, as for a pad (hold_back).
 // - Passing the controller (input/pass_control.hpp, kbm_withheld): while a guest drives the holder's controller, the
 //   holder's device's keyboard and mouse where they go with that controller get none but releases. They let go of what
-//   they held at the handover (let_go_kbm), so nothing stays down through the turn.
+//   they held at the handover (let_go_kbm), so nothing stays down through the turn. The guest's device's own keyboard and
+//   mouse get none but releases in the holder's profile, nor the shared ones, while its request waits or it drives
+//   (guest_kbm_withheld): it has no controller of its own, so they go where it would sit without one, which can be the
+//   holder's profile. They let go there when it asks and when it gets the controller (let_go_kbm), and where they went is
+//   looked at anew then (forget_padless_route).
 // prospero::kbm_route and prospero::kbm_menus decide. Its profiles, the menus and the profile without a controller are
 // read at most once a second. nudge: Sunshine's nudge of the pointer, which alone adds nothing. Caller holds input.mutex.
 static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0, bool nudge = false) {
@@ -145,12 +163,6 @@ static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0, b
     // has.
     bool shared_fallback = false, sign_in = false;
     if (!cert.empty() && !user) {
-        struct padless_t {
-            uint32_t picked = 0, user = 0;
-            bool shared = false, sign_in = false;
-            std::chrono::steady_clock::time_point at{};
-        };
-        static std::map<std::string, padless_t> padless;  // by device; ones not looked at for a minute go
         if (padless.size() > 16) std::erase_if(padless, [&](const auto &entry) { return now - entry.second.at > 60s; });
         const uint32_t picked = gamepad_picked(*input_owner);
         const auto own = std::find_if(input.own.begin(), input.own.end(), [&](const auto &kbm) { return kbm->owner == cert; });
@@ -172,6 +184,13 @@ static kbm_t *kbm_for_input(input_raw_t &input, bool release, uint16_t vk = 0, b
         }
     }
     const auto route = prospero::kbm_route(!cert.empty(), release, user != 0, shared_fallback);
+    if (input.pass.guest_kbm_withheld(cert, user, route == prospero::KbmRoute::shared, input.pass_as, release)) {
+        if (!std::exchange(guest_kbm_told, true))
+            BOOST_LOG(info)
+                << "PS5 input: the keyboard and mouse of a device that asked for another player's controller don't act in that player's profile"sv;
+        return nullptr;
+    }
+    guest_kbm_told = guest_kbm_told && input.pass.current() != prospero::PassState::idle;
     if (route == prospero::KbmRoute::shared) return &input.shared;
     if (cert.empty()) return nullptr;
     const auto menus = route == prospero::KbmRoute::own
@@ -436,7 +455,7 @@ void release_keyboard_ps(input_raw_t &input) {
         if (!input.keyboard_ps[nr] || !input.keyboard_ps_up[nr] || now < input.keyboard_ps_until[nr]) continue;
         input.keyboard_ps[nr] = input.keyboard_ps_up[nr] = false;
         input.keyboard_ps_until[nr] = {};
-        if (input.pads[nr]) apply_gamepad(&input, nr, input.last_state[nr]);
+        if (input.pads[nr]) apply_gamepad(&input, nr, input.last_state[nr], false);
     }
 }
 
@@ -469,7 +488,7 @@ static bool keyboard_ps(input_t &input, uint16_t vk, bool release) {
             input->keyboard_ps_up[nr] = false;
             input->keyboard_ps_until[nr] = held ? std::chrono::steady_clock::now() + prospero::ps_long_hold
                                                 : std::chrono::steady_clock::time_point{};
-            apply_gamepad(&*input, nr, input->last_state[nr]);
+            apply_gamepad(&*input, nr, input->last_state[nr], false);
             return true;
         }
         case prospero::PsChord::Action::release:

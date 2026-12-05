@@ -115,6 +115,25 @@ int main() {
         assert(!chord.held(t0 + 50s, pass::accept_hold, t0 + 41s));  // began before
         chord.clear();
         assert(!chord.held(t0 + 60s, pass::accept_hold));
+        // Let go between two looks (3.005 s, looked at 2.999 s and 3.010 s): it counts at the next look, complete at 3 s.
+        chord.update(up | square, t0 + 100s);
+        assert(!chord.held(t0 + 102999ms, pass::accept_hold));
+        chord.update(0, t0 + 103005ms);
+        assert(chord.held_at(t0 + 103010ms, pass::accept_hold) == t0 + 103s);
+        assert(!chord.held(t0 + 103020ms, pass::accept_hold));  // once
+        // A stretch too short, or from before not_before, is dropped at the look.
+        chord.update(up | square, t0 + 110s);
+        chord.update(0, t0 + 112s);
+        assert(!chord.held(t0 + 112010ms, pass::accept_hold));
+        chord.update(up | square, t0 + 120s);
+        chord.update(0, t0 + 124s);
+        assert(!chord.held(t0 + 124010ms, pass::accept_hold, t0 + 121s));
+        // Ended by another button coming (R1): the 3 s before it count, once; Square again after R1 doesn't count again.
+        chord.update(up | square, t0 + 130s);
+        chord.update(up | square | r1, t0 + 133500ms);
+        chord.update(up | square, t0 + 134s);
+        assert(chord.held_at(t0 + 134010ms, pass::accept_hold) == t0 + 133s);
+        assert(!chord.held(t0 + 140s, pass::accept_hold));  // the same press, down again since: it counted
     }
     // A press of Up, Triangle or both alone is part of the ask chord: the watching notice isn't posted for it.
     assert(pass::part_of_ask(up) && pass::part_of_ask(triangle) && pass::part_of_ask(up | triangle));
@@ -224,17 +243,114 @@ int main() {
         assert(quiet(held.state(holder_slot, 0, t0 + 3100ms)));
         assert(held.current() == PassState::pending);
     }
-    // 90 s to answer, then it expires; the seconds left count down, rounded up.
+    // 90 s to answer, then it expires; the seconds left count down, rounded up. The deadline itself (t0 + 90 s) belongs to
+    // the request: it expires at the first look after it.
     {
         PassControl<16> pass;
         pending(pass);
         assert(pass.seconds_left(t0) == 90 && pass.seconds_left(t0 + 500ms) == 90 && pass.seconds_left(t0 + 1s) == 89);
         assert(quiet(pass.tick(t0 + 89s)));
         assert(pass.seconds_left(t0 + 89900ms) == 1);
-        const PassStep step = pass.tick(t0 + 90s);
+        assert(quiet(pass.tick(t0 + 90s)) && pass.current() == PassState::pending && pass.seconds_left(t0 + 90s) == 0);
+        assert(pass.seconds_left(t0 + 90010ms) == 0);  // past it, until a look ends it
+        const PassStep step = pass.tick(t0 + 90s + 1ms);
         assert(notice(step, PassNotice::expired) && step.hand == Hand::none && step.guest_device == "guest");
         assert(pass.current() == PassState::idle && pass.seconds_left(t0 + 90s) == -1);
         assert(quiet(pass.tick(t0 + 200s)));
+    }
+    // The deadline wins over a poll that looks late: an accept hold counts when it was complete (its start + 3 s) at or
+    // before the deadline, whenever the poll sees it, and not when it was complete only after it.
+    {
+        // Began 87.005 s after the request: complete at 90.005 s. The poll's next look is at 90.010 s (none at 90.000 s).
+        PassControl<16> late;
+        pending(late);
+        Pad holder{late, holder_slot, {}};
+        holder.at(t0 + 87005ms, up | square);
+        assert(quiet(late.tick(t0 + 89990ms)));
+        const PassStep step = late.tick(t0 + 90010ms);
+        assert(notice(step, PassNotice::expired) && step.hand == Hand::none && late.current() == PassState::idle);
+        // Began at 87 s: complete exactly at the deadline, seen only at 90.010 s: it accepted.
+        PassControl<16> exact;
+        pending(exact);
+        Pad on_time{exact, holder_slot, {}};
+        on_time.at(t0 + 87s, up | square);
+        assert(quiet(exact.tick(t0 + 89990ms)));
+        const PassStep accepted = exact.tick(t0 + 90010ms);
+        assert(accepted.hand == Hand::to_guest && notice(accepted, PassNotice::accepted) && exact.drives(guest_slot));
+        // Complete at 89.95 s and let go at 89.96 s, between two looks: still accepted at the look after the deadline.
+        PassControl<16> between;
+        pending(between);
+        Pad quick{between, holder_slot, {}};
+        quick.at(t0 + 86950ms, up | square);
+        assert(quiet(between.tick(t0 + 89940ms)));
+        quick.at(t0 + 89960ms, 0);
+        assert(quick.last.hand == Hand::to_guest && notice(quick.last, PassNotice::accepted));  // seen as it came up
+        assert(between.current() == PassState::guest);
+        // Any client's state is a look as well: complete at 89.95 s, another's state at 89.97 s accepts.
+        PassControl<16> other;
+        pending(other);
+        Pad holding{other, holder_slot, {}};
+        holding.at(t0 + 86950ms, up | square);
+        assert(other.state(guest_slot, 0, t0 + 89970ms).hand == Hand::to_guest);
+    }
+    // A hold let go between two looks still counts: the accept hold (3.005 s, the poll's looks at 2.999 s and 3.010 s), and
+    // the ask hold the same way.
+    {
+        PassControl<16> pass;
+        pending(pass);
+        Pad holder{pass, holder_slot, {}};
+        holder.at(t0 + 10s, up | square);
+        assert(quiet(pass.tick(t0 + 12999ms)));
+        holder.at(t0 + 13005ms, 0);  // let go after its 3 s: it counted as it came up
+        assert(holder.last.hand == Hand::to_guest && pass.current() == PassState::guest);
+        // The ask hold: 2.005 s, let go between the poll's looks.
+        PassControl<16> asks;
+        Pad guest{asks, guest_slot, {}};
+        guest.at(t0, up | triangle);
+        assert(asks.asking(t0 + 1999ms).empty());
+        guest.at(t0 + 2005ms, 0);
+        assert(asks.asking(t0 + 2010ms) == std::vector<int>{guest_slot});
+        assert(asks.asking(t0 + 2020ms).empty());  // once
+        // Shorter than the hold: nothing.
+        guest.at(t0 + 3s, up | triangle);
+        guest.at(t0 + 4900ms, 0);
+        assert(asks.asking(t0 + 5s).empty());
+    }
+    // A web answer or a decline tap after the deadline: the expired request, no handover. At the deadline: in time.
+    {
+        PassControl<16> pass;
+        pending(pass);
+        PassAnswer result{};
+        PassStep step = pass.answer(PassAction::accept, "guest", result, t0 + 90s + 1ms);
+        assert(result == PassAnswer::expired && notice(step, PassNotice::expired) && step.hand == Hand::none);
+        assert(pass.current() == PassState::idle && !pass.drives(guest_slot));
+        assert(pass_answer_line(PassAction::accept, result) == "ERR the request for the controller expired");
+        PassControl<16> decline;
+        pending(decline);
+        step = decline.answer(PassAction::decline, "guest", result, t0 + 95s);
+        assert(result == PassAnswer::expired && notice(step, PassNotice::expired));
+        PassControl<16> take;
+        pending(take);
+        step = take.answer(PassAction::take_back, "guest", result, t0 + 95s);  // nothing was passed: the request expired
+        assert(result == PassAnswer::not_passed && notice(step, PassNotice::expired) && take.current() == PassState::idle);
+        PassControl<16> exact;
+        pending(exact);
+        step = exact.answer(PassAction::accept, "guest", result, t0 + 90s);
+        assert(result == PassAnswer::done && step.hand == Hand::to_guest);
+        // The holder's tap of Down+Square that came up after the deadline: expired, not declined.
+        PassControl<16> tap;
+        pending(tap);
+        Pad holder{tap, holder_slot, {}};
+        holder.at(t0 + 89900ms, down | square);
+        holder.at(t0 + 90100ms, 0);
+        assert(notice(holder.last, PassNotice::expired) && tap.current() == PassState::idle);
+        // A web Decline while the holder's hold had already accepted (complete, not yet seen by a look): the accept stands.
+        PassControl<16> race;
+        pending(race);
+        Pad held{race, holder_slot, {}};
+        held.at(t0 + 10s, up | square);
+        step = race.answer(PassAction::decline, "guest", result, t0 + 13005ms);
+        assert(result == PassAnswer::nothing_waits && step.hand == Hand::to_guest && race.current() == PassState::guest);
     }
 
     // Take back: a tap of Up+Square by the holder, any time in the turn, no cooldown; the holder's other taps and the
@@ -297,8 +413,9 @@ int main() {
         assert(notice(pass.ask(asking(other_slot, "guest"), t0 + 180s), PassNotice::asked));
         assert(quiet(pass.tick(t0 + 269s)));
         assert(quiet(pass.ask(asking(other_slot, "guest"), t0 + 269500ms)));  // its own request still waits
-        assert(notice(pass.tick(t0 + 270s), PassNotice::expired));
-        assert(notice(pass.ask(asking(other_slot, "guest"), t0 + 270s), PassNotice::asked));
+        assert(quiet(pass.tick(t0 + 270s)));  // its deadline, still its own
+        assert(notice(pass.tick(t0 + 270s + 1ms), PassNotice::expired));
+        assert(notice(pass.ask(asking(other_slot, "guest"), t0 + 270s + 1ms), PassNotice::asked));
     }
 
     // One request at a time: others get at most one "already waiting" per 20 s, and that doesn't count as their request.
@@ -459,6 +576,59 @@ int main() {
         assert(result == PassAnswer::done && !pass.kbm_withheld("holder", holder_slot, false));
     }
 
+    // The guest device's own keyboard and mouse while its request waits or it drives: none but releases in the holder's
+    // profile (5 here) or through the shared ones; in a profile of their own (7) they go on; nothing before or after.
+    {
+        PassControl<16> pass;
+        assert(!pass.guest_kbm_withheld("guest", 5, false, 5, false) && !pass.guest_kbm_withheld("guest", 0, true, 5, false));
+        pending(pass);
+        assert(pass.guest_kbm_withheld("guest", 5, false, 5, false));
+        assert(pass.guest_kbm_withheld("guest", 0, true, 5, false));  // the shared ones: the console's user's
+        assert(!pass.guest_kbm_withheld("guest", 5, false, 5, true));  // a release
+        assert(!pass.guest_kbm_withheld("guest", 7, false, 5, false));  // a padless seat of its own elsewhere
+        assert(!pass.guest_kbm_withheld("guest", 0, false, 5, false));  // nowhere: kbm_for_input drops it anyway
+        assert(!pass.guest_kbm_withheld("other", 5, false, 5, false) && !pass.guest_kbm_withheld("holder", 5, true, 5, false));
+        assert(!pass.guest_kbm_withheld("", 5, false, 5, false));
+        PassAnswer result{};
+        pass.answer(PassAction::accept, "guest", result, t0 + 1s);
+        assert(pass.guest_kbm_withheld("guest", 5, false, 5, false) && pass.guest_kbm_withheld("guest", 0, true, 5, false));
+        pass.answer(PassAction::take_back, "guest", result, t0 + 2s);
+        assert(!pass.guest_kbm_withheld("guest", 5, false, 5, false) && !pass.guest_kbm_withheld("guest", 0, true, 5, false));
+    }
+
+    // A controller at the console plays as the profile of the host's pad found holding it (shared): refused with a notice
+    // at most once per 20 s (with the at_console and unknown ones), and no cooldown for the device, as nothing was asked.
+    {
+        PassControl<16> pass;
+        PassAsk shared = asking(guest_slot, "guest");
+        shared.holder_kind = PassAsk::Holder::shared;
+        const PassStep step = pass.ask(shared, t0);
+        assert(notice(step, PassNotice::shared) && step.hand == Hand::none && step.holder == holder_slot &&
+               step.holder_device == "holder" && step.guest == -1);
+        assert(pass.current() == PassState::idle && pass.may_ask_again("guest", t0 + 1s) && pass.table_quiet(t0 + 1s));
+        assert(quiet(pass.ask(shared, t0 + 10s)));
+        PassAsk console = asking(other_slot, "other");
+        console.holder_kind = PassAsk::Holder::console;
+        assert(quiet(pass.ask(console, t0 + 19s)));  // the same 20 s
+        assert(notice(pass.ask(shared, t0 + 20s), PassNotice::shared));
+        // The controller at the console went: the next ask is a request at once.
+        assert(notice(pass.ask(asking(guest_slot, "guest"), t0 + 21s), PassNotice::asked));
+    }
+
+    // What a client holds at a handover, as the console would get it: any button, a trigger from 1, a stick beyond the
+    // drift dead zone (stick_drift, 10 %). Stricter than wakes_pad, which only decides whether a controller joins.
+    {
+        assert(!handover_holds(0, 0, 0, 0, 0, 0, 0));
+        assert(handover_holds(cross, 0, 0, 0, 0, 0, 0) && handover_holds(moonlight::home, 0, 0, 0, 0, 0, 0));
+        assert(handover_holds(0, 1, 0, 0, 0, 0, 0) && handover_holds(0, 0, trigger_threshold - 1, 0, 0, 0, 0));
+        assert(!wakes_pad(0, 0, trigger_threshold - 1, 0, 0, 0, 0));
+        assert(handover_holds(0, 0, 0, 7000, 0, 0, 0) && !wakes_pad(0, 0, 0, 7000, 0, 0, 0));  // the review's stick
+        assert(!handover_holds(0, 0, 0, stick_drift, -stick_drift, stick_drift, -stick_drift));
+        assert(handover_holds(0, 0, 0, 0, stick_drift + 1, 0, 0) && handover_holds(0, 0, 0, 0, 0, 0, -stick_drift - 1));
+        assert(handover_holds(0, 0, 0, -32768, 0, 0, 0) && handover_holds(0, 0, 0, 0, 0, 32767, 0));
+        static_assert(stick_drift < stick_wake);
+    }
+
     // The holder's device reconnecting (another stream of it takes its slot over): a turn ends with the controller back to
     // its slot, a request ends; the notice says it reconnected, not that its controller went.
     {
@@ -506,6 +676,13 @@ int main() {
     assert(holder_check(true, true, 5, 6) == HolderCheck::other_front);
     assert(holder_check(true, false, 5, 6) == HolderCheck::other_front);  // not held back a look by the ended stream
     assert(holder_check(true, true, 0, 6) == HolderCheck::holds && holder_check(true, true, 5, 0) == HolderCheck::holds);
+    // The console gives the holder's controller to nobody (a successful read): it no longer plays (the platform counts it
+    // at the second look). Not without a profile in front, and another profile in front still comes first.
+    assert(holder_check(true, true, 5, 0, true) == HolderCheck::nobody);
+    assert(holder_check(true, false, 5, 0, true) == HolderCheck::nobody);
+    assert(holder_check(true, true, 0, 0, true) == HolderCheck::holds);
+    assert(holder_check(false, true, 5, 0, true) == HolderCheck::pad_gone);
+    assert(holder_check(true, true, 5, 6, true) == HolderCheck::other_front);
     {
         const std::vector<std::string> streaming{"a", "b"};
         assert(still_streams(streaming, true, "a") && !still_streams(streaming, true, "c"));
@@ -568,6 +745,8 @@ int main() {
         assert(text(PassNotice::unknown) ==
                "Can't tell whose controller the game reads: no stream's controller plays as the profile in front");
         assert(text(PassNotice::nobody) == "There is no controller to pass: no game in front plays on a stream's controller");
+        assert(text(PassNotice::shared) ==
+               "Can't tell whose controller the game reads: a controller at the console plays as User1 too");
         assert(pass_hint("User1") == "To ask User1 for the controller, hold Up+Triangle 2 s");
         assert(pass_waits_text("Phone") == "Phone's input waits until a game is in front");
     }
