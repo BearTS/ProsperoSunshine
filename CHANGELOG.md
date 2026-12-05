@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-05)
 
 Tried on a PS5 Pro with 10.20 (`STATUS.md`) by the contributor of PR 70, before the change below for devices that can
 choose freely or aren't set yet: with Moonlight for Windows (its keyboard as the controller) and a DualSense at the
@@ -10,9 +10,10 @@ With test clients: two devices that can choose freely, where the second finds th
 only watches from its card and plays from another one's beside it; a device with two profiles of its own (its two cards
 and the games, the plain "PS5 Screen" refused by its ID, playing from its second card over a game, a second controller,
 switching); a spectator; Quit from a card with a game open; the own keyboard and mouse of a device that can choose
-freely; and, with the bind delayed on purpose, a controller bound late going off again before the question shows. Not
-tried yet: the games and the plain "PS5 Screen" beside the cards for those devices, 13.00, and Moonlight clients other
-than the one for Windows.
+freely; and, with the bind delayed on purpose, a controller bound late going off again before the question shows. On a
+PS5 with 13.00 (`STATUS.md`), with test clients and Moonlight 6.2.0 for Linux: the cards beside the games and the plain
+"PS5 Screen", no question for any stream's controller, the console's controller list with the test tools' controller
+standing in for a DualSense and once with a real DualSense, and passing the controller between three devices.
 
 ### Added
 
@@ -117,6 +118,9 @@ than the one for Windows.
   was up went 10 to 20 ms after its controller (`pad_race_probe`, 10.20). The same for a device's own keyboard and mouse,
   which stay off for a second when late twice. The host's controller of a device not set yet is seated this way too:
   before, the console only gave it the profile without asking while exactly one was signed in.
+- **The host opened the console's focus flag into a 4-byte value, and the console writes an 8-byte handle there**
+  (when a stream starts a game). In 0.7.0's builds padding followed it, so nothing showed; in a test build of this
+  release it zeroed the controller list's state, and the list counted as unreadable.
 
 ## 0.7.0 (2026-11-30)
 
