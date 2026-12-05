@@ -406,23 +406,40 @@ int main() {
         assert(controllers_at_console(both, 0, own) == 0);
         assert(table_unknown_why(both, user1, own).empty() && table_unknown_why(read(-1, {}), user1, own) == "unread");
 
-        // Giving way: the host's seated controller goes on the second read in a row with a controller at the console on its
-        // profile, not on one; a read that can't tell, or one without it, starts anew.
+        // Giving way: the host's controller goes on the second read in a row with a controller at the console on its
+        // profile, not on one; a read that can't tell, one without it, or another profile starts anew.
         {
-            int looks = 0;
-            assert(!gives_way(controller_at_console(own_only, user1, own), looks) && looks == 0);
-            assert(!gives_way(controller_at_console(both, user1, own), looks) && looks == 1);
-            assert(gives_way(controller_at_console(both, user1, own), looks) && looks == 2);
-            looks = 0;
-            assert(!gives_way(Answer::yes, looks));
-            assert(!gives_way(Answer::unknown, looks) && looks == 0);
-            assert(!gives_way(Answer::yes, looks));
-            assert(!gives_way(Answer::no, looks) && looks == 0);
-            assert(!gives_way(Answer::yes, looks) && gives_way(Answer::yes, looks));
+            GiveWay state;
+            assert(give_way_step(state, user1, controller_at_console(own_only, user1, own)) == GiveWayStep::stay);
+            assert(give_way_step(state, user1, controller_at_console(both, user1, own)) == GiveWayStep::stay);
+            assert(give_way_step(state, user1, controller_at_console(both, user1, own)) == GiveWayStep::remove);
+            gave_way(state);
+            assert(state.user == 0 && state.looks == 0 && state.tries == 0);
+            assert(give_way_step(state, user1, Answer::yes) == GiveWayStep::stay);
+            assert(give_way_step(state, user1, Answer::unknown) == GiveWayStep::stay && state.looks == 0);
+            assert(give_way_step(state, user1, Answer::yes) == GiveWayStep::stay);
+            assert(give_way_step(state, user1, Answer::no) == GiveWayStep::stay && state.looks == 0);
+            // A count for one profile doesn't carry over to another.
+            assert(give_way_step(state, user1, Answer::yes) == GiveWayStep::stay);
+            assert(give_way_step(state, user2, Answer::yes) == GiveWayStep::stay && state.looks == 1);
+            assert(give_way_step(state, user2, Answer::yes) == GiveWayStep::remove);
             // Another profile's controller at the console doesn't count.
-            looks = 0;
-            assert(!gives_way(controller_at_console(both, user2, own), looks) &&
-                   !gives_way(controller_at_console(both, user2, own), looks));
+            GiveWay other;
+            assert(give_way_step(other, user2, controller_at_console(both, user2, own)) == GiveWayStep::stay);
+            assert(give_way_step(other, user2, controller_at_console(both, user2, own)) == GiveWayStep::stay);
+            // Refused removals: tried again after two more reads, three times in all, then left alone while that
+            // controller stays; once it goes, a new one counts from the start.
+            GiveWay refused;
+            for (int round = 1; round <= give_way_tries; ++round) {
+                assert(give_way_step(refused, user1, Answer::yes) == GiveWayStep::stay);
+                assert(give_way_step(refused, user1, Answer::yes) == GiveWayStep::remove);
+                assert(give_way_refused(refused) == (round == give_way_tries));
+            }
+            assert(give_way_step(refused, user1, Answer::yes) == GiveWayStep::gave_up);
+            assert(give_way_step(refused, user1, Answer::yes) == GiveWayStep::gave_up);
+            assert(give_way_step(refused, user1, Answer::no) == GiveWayStep::stay && refused.tries == 0);
+            assert(give_way_step(refused, user1, Answer::yes) == GiveWayStep::stay);
+            assert(give_way_step(refused, user1, Answer::yes) == GiveWayStep::remove);
         }
 
         // The read of every device (S2): the system's own devices (no owner) don't count; another kind of device on a

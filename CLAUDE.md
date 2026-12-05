@@ -166,7 +166,9 @@ Toolchain: PS5 Payload SDK v0.45 in the Docker image `prosperosunshine-sdk:v0.45
   start; to restart it, use "Restart host" in the app.
 - Key presses from a tool add a virtual controller next to the host's pad, and it stays. Remove it afterwards, or the
   owner's input in a game may not work. The tools' controller (RemoteEye, `ps5_press`) is a controller at the console
-  too: while it is attached, streams on its profile only watch (`input/profile_rules.hpp`, `controller_at_console`).
+  too: while it is attached, streams on its profile only watch (`input/profile_rules.hpp`, `controller_at_console`), and a
+  stream's controller already in that profile is taken off about 2 s after the console gives the profile to the tools'
+  controller (answering "Who's using this controller?" with it; `GiveWay`, `give_way` in `input_seats_ps5.cpp`).
   Detach it (`ps5_detach`) before a stream test. After waking from rest mode the console waits on "Press the PS button"
   and the user selection.
 - Rest mode closes the host's listening sockets and stops its log files; `wait_or_ports_lost` in `main_ps5.cpp` notices

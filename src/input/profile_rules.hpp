@@ -202,24 +202,48 @@ inline Answer controller_at_console(const ControllerTable &table, uint32_t user,
     return count < 0 ? Answer::unknown : count ? Answer::yes : Answer::no;
 }
 
-// A controller of the host's that sits in a profile leaves it when a controller at the console plays as that profile too
+// A controller of the host's that plays as a profile leaves it when a controller at the console plays as that profile too
 // (controller_at_console). Turning a DualSense on while a stream's controller sits in its profile brings up the console's
 // "Who's using this controller?"; once that profile is picked there, the console gives it to the DualSense and calls to
 // disconnect the host's controller, which stays (the call answers 0, the virtual pad stays on the bus in that profile until
 // the host removes it). The game then went on reading the host's controller and nothing of the DualSense, also while
 // another device drove it (passing the controller). Measured on 13.00 on 2026-12-05 (STATUS.md). So the host takes its
-// own off itself. On give_way_looks reads in a row, one a second, so a single odd read doesn't take a player's controller
-// away; a read that can't tell (unknown) starts the count anew, as does one without such a controller. looks: the reads
-// in a row so far, the caller's per controller. Returns whether it goes now.
+// own off itself (give_way in input_seats_ps5.cpp), per controller:
+// - On give_way_looks reads in a row, one a second, so a single odd read doesn't take a player's controller away. A read
+//   that can't tell (unknown) starts the count anew, as does one without such a controller, and so does another profile
+//   (the controller switched, or a new one sits in the slot).
+// - A removal the console refuses (pad_removal) is tried again after as many reads, give_way_tries times in all; then the
+//   controller stays as it is for as long as that controller at the console plays as the profile, and the log says so once
+//   (gave_up_now). Each try puts the controller to neutral first, under whoever plays it.
 constexpr int give_way_looks = 2;
+constexpr int give_way_tries = 3;
 
-inline bool gives_way(Answer at_console, int &looks) {
+struct GiveWay {
+    uint32_t user = 0;  // the profile the counts are about
+    int looks = 0;      // reads in a row with a controller at the console on it
+    int tries = 0;      // removals the console refused since
+};
+
+enum class GiveWayStep { stay, remove, gave_up };
+
+// One read for the controller playing as user. remove: take it off now; then gave_way or refused.
+inline GiveWayStep give_way_step(GiveWay &state, uint32_t user, Answer at_console) {
+    if (state.user != user) state = {user, 0, 0};
     if (at_console != Answer::yes) {
-        looks = 0;
-        return false;
+        state.looks = state.tries = 0;
+        return GiveWayStep::stay;
     }
-    return ++looks >= give_way_looks;
+    if (state.tries >= give_way_tries) return GiveWayStep::gave_up;
+    if (++state.looks < give_way_looks) return GiveWayStep::stay;
+    state.looks = 0;
+    return GiveWayStep::remove;
 }
+
+// The removal went: the slot starts anew.
+inline void gave_way(GiveWay &state) { state = {}; }
+
+// The console refused it: whether that was the last try (the log says so once, the controller stays).
+inline bool give_way_refused(GiveWay &state) { return ++state.tries >= give_way_tries; }
 
 // Why the table can't be gone by for the profile, for the log ("" when it can): the controllers' read, the read of every
 // device, or another kind of device on it ("other device type 3 0x3000000012345 on it").
@@ -612,7 +636,8 @@ inline PadlessKbm padless_kbm(const std::optional<ProfileSet> &set, uint32_t pic
 
 // Whether a device's own keyboard and mouse may sit in the profile (padless_kbm_seat): as its first controller would
 // (join_outcome for a card or the console's user). sits_in_it: one of them was added in that profile already. Then they
-// stay there while the stream goes on, as its controllers do: a controller at the console that came since, or a table
+// stay there while the stream goes on: a controller at the console that came since (which does take the device's
+// controller out of the profile, GiveWay: a keyboard and mouse don't keep the game from reading that one), or a table
 // that can't be read any more (one signed in at the console then counts as someone else's), doesn't take them away; the
 // test is made before they are added, and again when they come back after leaving. Another controller of the host's in
 // it (held), or the console not saying whether it is signed in, still does, as before.

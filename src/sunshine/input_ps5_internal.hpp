@@ -227,10 +227,9 @@ struct input_raw_t {
     bool streaming_known = false;
     int pass_left_looks = 0;  // the holder's device seen not streaming at that many looks in a row (pass_tick)
     int pass_nobody_looks = 0;  // the holder's controller seen given to nobody at that many looks in a row (pass_tick)
-    // A controller at the console on the profile a pad of the host's sits in (give_way): the reads in a row that found one,
-    // per pad; whether the log said the console refused to remove it; when the table was last read for it (once a second).
-    std::array<int, MAX_GAMEPADS> give_way_looks{};
-    std::array<bool, MAX_GAMEPADS> give_way_refused{};
+    // A controller at the console on the profile a pad of the host's plays as (give_way): per slot, the reads in a row
+    // that found one and the removals the console refused (prospero::GiveWay); when the table was last read for it.
+    std::array<prospero::GiveWay, MAX_GAMEPADS> give_way{};
     std::chrono::steady_clock::time_point give_way_checked{};
 };
 
@@ -292,7 +291,7 @@ void check_seat_switches(input_raw_t &input);
 // Whether a controller at the console is on this profile, by a read of the console's controller table now; note: the read's
 // time and, where it can't tell, why (as a pad's log line has it). Caller holds input.mutex.
 prospero::Answer controller_at_console_on(const input_raw_t &input, uint32_t user, std::string &note);
-// A controller at the console took the profile a pad of the host's sits in: that pad goes (prospero::gives_way). From
+// A controller at the console took the profile a pad of the host's plays as: that pad goes (prospero::GiveWay). From
 // poll_pad_output, which calls it often; it reads the table once a second. Caller holds input.mutex.
 void give_way(input_raw_t &input);
 
