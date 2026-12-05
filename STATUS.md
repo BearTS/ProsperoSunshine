@@ -113,6 +113,34 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
 
 ## Neuere Nachweise
 
+### Release 0.8.0 auf der Konsole, lokaler Build (2026-12-05, 13.00)
+
+Konsolenrunde mit dem Kandidaten `aa11a842`, normal installiert: App `v01.000.036`, Host-Datei, Kopie im Autoload-Slot
+und ELF der App bytegleich, `Restart host` in der App brachte `host version=0.8.0 commit=aa11a842` und
+`controller_table=ready`, Steuer-Socket nur lokal. Der Stand ist der Code der beiden Einträge darunter mit den
+Korrekturen aus zwei weiteren Durchsichten des Codes und neuer Versionsnummer.
+
+- **Streams, Startbildschirm, 30 s, nur zuschauend:** H.264 1080p60 1795 Bilder, HEVC 1080p60 1793, HEVC 4K60 1784. Je
+  0 fehlend, jedes Bild dekodiert, keine `Error`- oder `Warning`-Zeile, kein `capture lost`.
+- **Webseite des installierten Hosts:** `/icon.png` und `/app.js` bytegleich mit dem Baum; „Release controller“ wie in
+  0.7.0; `seats.pass` mit `state`, `guest`, `holder`, `left`, `waits` und `as`.
+- **Den Controller weitergeben:** Bitten (2,01 s gehalten), Annehmen (3,01 s gehalten), Zurückholen per Tippen, die
+  Zeile `pass` in `SEATS` bei jedem Schritt mit `as` = User1. Die D-Pad-Drücke des Gastes setzten die Leerlaufzeit des
+  Pads des Halters jeweils auf 0.
+- **Ein Controller an der Konsole neben dem Halter:** Der Werkzeug-Controller, neben dem Pad eines Streams auf User1
+  hinzugefügt (Demo vorne), bekam „Who's using this controller?“ (`PfLogin.UserSelectionScreen`); ohne Pad eines
+  Streams auf dem Profil kam die Frage in den Runden davor nicht. Solange die Frage wartete, hatte er kein Profil, und
+  eine Anfrage lief normal. Allein auf User1 (ohne Pad eines Streams) bekam eine Anfrage nur den Hinweis, dass
+  Weitergeben von einem Controller an der Konsole noch nicht geht, höchstens einmal in 20 s, und der Host rief für diesen
+  Controller nichts in libSceMbus auf. Der Fall „beide auf User1, dann eine Anfrage“ ließ sich so nicht herstellen.
+- **Wie lange ein Hinweis steht:** Ein einzeiliger und ein dreizeiliger Hinweis (`notify_probe`) standen je 317 bis 318
+  Bilder voll im Stream (mit Ein- und Ausblenden 327, etwa 5,4 s), vollständig, etwa 0,12 s nach dem Absenden.
+- **Debug-Variante aus dem Speicher:** `0.8.0-debug commit=aa11a842`, Selbsttest `problems=0`; H.264 1795 und HEVC 1792
+  Bilder, 0 fehlend (normal 1795 und 1793).
+- **Stopps:** 3, jeder mit `exit_value=0`, ohne `App Crash`, ohne Coredump.
+
+Nicht gemessen: die Dateien, die CI aus dem Tag baut (der Eintrag dazu folgt nach dem Release), die Debug-App.
+
 ### Den Controller weitergeben zwischen Moonlight-Geräten (2026-12-05, 13.00, Build `65fbc439` aus dem Speicher, nicht veröffentlicht)
 
 Standard-PS5 mit 13.00, Mario-64-Demo vorne. Gemessen mit drei gepaarten Testclients (`tools/moonlight`, mit den neuen
