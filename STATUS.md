@@ -113,6 +113,41 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
 
 ## Neuere Nachweise
 
+### Den Controller weitergeben zwischen Moonlight-Geräten (2026-12-05, 13.00, Build `65fbc439` aus dem Speicher, nicht veröffentlicht)
+
+Standard-PS5 mit 13.00, Mario-64-Demo vorne. Gemessen mit drei gepaarten Testclients (`tools/moonlight`, mit den neuen
+Akkorden in `--tick-seq`), dazu Hostlog, `SEATS`, die API der Webseite und die dekodierten Bilder. Client 1 hielt den
+Controller (sein Pad spielte als User1), Client 2 und 3 schauten nur zu. Build `65fbc439`, Debug und normal.
+
+- **Bitten, annehmen, zurückholen:** Hoch+Dreieck 2,0 s gehalten stellte die Anfrage, `SEATS` zeigte 0,5 s später
+  `pass state=pending … left=90`, der Hinweis stand in den Bildern aller drei Clients. Hoch+Quadrat 3,0 s gehalten nahm
+  an (`state=guest`), Hoch+Quadrat getippt holte zurück, die Antwort kam binnen 0,15 s nach dem Loslassen.
+- **Der Gast steuert:** In den Bildern öffnete Options des Gastes das Menü der Demo und sein Stick bewegte den Cursor;
+  Options und Stick des Halters bewirkten während der Runde nichts. Ein Stick, den der Halter beim Zurückholen hielt,
+  kam nicht durch, bis er losgelassen war.
+- **Was nicht zählt:** Ein Halten, das vor der Anfrage begann, nahm nicht an; ein Tippen von Runter+Quadrat, das 0,42 s
+  vor der Anfrage begann, lehnte nicht ab. Eine zweite Anfrage von Client 3 bekam einmal „wartet schon“, 9,4 s später
+  nichts mehr.
+- **Ablehnen, Ablauf, Sperre:** Runter+Quadrat getippt lehnte ab und erreichte das Spiel. Die Anfrage lief nach
+  90,01 s ab. Eine neue Anfrage desselben Geräts 20 s nach seiner letzten bekam einmal „Wait N s“, nach 95 s ging sie
+  durch; die Sperre hielt auch nach einer neuen Verbindung des Geräts.
+- **Gehen und neu verbinden:** Ging der Gast oder der Halter, oder nahm die Webseite die Controller des Halters von der
+  Konsole, endete die Anfrage oder Runde binnen 0,2 s (`idle`). Verband der Halter neu, kam „reconnected“ ohne ein
+  „no longer plays“ davor.
+- **Was der Gast nicht darf:** PS, Create und das gehaltene Select wurden verworfen („PS or Create ignored, it plays
+  another player's controller“), L1+L2+R1+R2 wechselte kein Profil.
+- **Kein Spiel vorne:** Beim Schließen der Demo während einer Runde wartete die Eingabe des Gastes sofort
+  (`waits=1`), nach dem Start wieder `waits=0`. Eine Anfrage auf dem Startbildschirm bekam nur den Hinweis, dass es
+  keinen Controller zum Weitergeben gibt.
+- **Webseite (über die API):** Annehmen, Ablehnen und Zurückholen antworteten 200; für eine beendete Anfrage 400 mit
+  Text. Tastatur und Maus des Halters ließen beim Annehmen los, 4 ms nach der Antwort.
+- **Hinweistext:** Der Hinweis „… only watches …“ mit „To ask User1 for the controller, hold Up+Triangle 2 s“ stand
+  vollständig in einem Toast (sieben Zeilen); während einer Runde ohne den Zusatz.
+- **Streams:** 37 Läufe, alle `missing_frames=0`; alle Stopps des Hosts `exit_value=0`.
+- **Nicht gemessen:** die Tasten einer Tastatur des Gastes (F1, F2, Win+Esc, Strg+Rücktaste), die Drücke eines zweiten
+  Controllers des Gastes (der Testclient drückt nur mit einem), die Begrüßung eines Geräts, das nur zuschaut, Vibration
+  und Trigger beim Wechsel, ein Controller an der Konsole als Halter (Fall B), die gerenderte Webseite.
+
 ### Profilkarten und die Controller-Liste der Konsole auf 13.00 (2026-12-03 und 04, 13.00, lokale Builds aus dem Speicher, nicht veröffentlicht)
 
 Standard-PS5 mit 13.00. Gemessen mit dem Testclient (`tools/moonlight`, drei gepaarte Geräte), mit Moonlight 6.2.0 für
