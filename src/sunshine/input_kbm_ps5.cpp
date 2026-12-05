@@ -482,6 +482,14 @@ static bool keyboard_ps(input_t &input, uint16_t vk, bool release) {
                 chord.cancel();
                 return false;
             }
+            // The holder's controller while another device's player drives it (input/pass_control.hpp): its PS would
+            // wait there for the take-back and reach the console with it. Swallowed, as its keys are meanwhile.
+            if (input->pass.withheld(static_cast<std::size_t>(nr))) {
+                BOOST_LOG(info) << "PS5 virtual pad "sv << nr << ": Windows+Esc ignored, another player drives this controller"sv;
+                chord.cancel();
+                nr = -1;
+                return true;
+            }
             BOOST_LOG(info) << "PS5 virtual pad "sv << nr << ": Windows+"sv << (held ? "Shift+"sv : ""sv)
                             << "Esc on its device's keyboard, PS"sv << (held ? " held"sv : ""sv);
             input->keyboard_ps[nr] = true;

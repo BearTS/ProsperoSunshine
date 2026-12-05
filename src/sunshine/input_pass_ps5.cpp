@@ -413,8 +413,9 @@ void pass_pad_gone(input_raw_t &input, int nr) {
 void pass_slot_gone(input_raw_t &input, int nr, bool reconnect) {
     apply_pass(input, input.pass.slot_gone(nr, reconnect));
     // Not pass_barred: a slot released from the web page asks again only once it joined (a reconnect isn't a join), and a
-    // freed slot's next client starts without it (alloc_gamepad).
-    input.pass_gate[nr] = false;
+    // freed slot's next client starts without it (alloc_gamepad). Nor the gate apply_pass armed: a reconnect that keeps
+    // the pad (rebind_gamepad) must still see the holder let go first; where the pad goes, forget_pad_state clears it,
+    // and a slot's next client starts without it (alloc_gamepad).
 }
 
 std::string pass_hint_for(input_raw_t &input, const std::string &cert, int nr) {
