@@ -662,7 +662,10 @@ int main(int argc, char **argv) {
   tick_step seq[64];
   int seq_n = 0;
   if (tick_seq) {
-    for (char *t = strtok(tick_seq, ","); t; t = strtok(NULL, ",")) {
+    // Split by hand: strtok would pass over an empty step ("up,,triangle", "up,"), which parse_step refuses.
+    for (char *t = tick_seq, *next; t; t = next) {
+      next = strchr(t, ',');
+      if (next) *next++ = 0;
       if (seq_n == (int) (sizeof seq / sizeof seq[0])) {
         fprintf(stderr, "--tick-seq: more than %d steps\n", seq_n);
         return 2;
