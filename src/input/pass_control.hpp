@@ -406,8 +406,10 @@ constexpr bool may_ask(bool waiting, bool watching, bool released_since_join, bo
 enum class HolderCheck : uint8_t { holds, pad_gone, left, other_front };
 constexpr HolderCheck holder_check(bool pad, bool streams, uint32_t front, uint32_t plays_as) {
     if (!pad) return HolderCheck::pad_gone;
-    if (!streams) return HolderCheck::left;  // its stream ended and its controller was kept on the console
+    // Another profile in front ends it at once; a stream that ended counts only at the next look (the platform's list is up
+    // to a second old), so it doesn't hide that.
     if (front && plays_as && front != plays_as) return HolderCheck::other_front;
+    if (!streams) return HolderCheck::left;  // its stream ended and its controller was kept on the console
     return HolderCheck::holds;
 }
 

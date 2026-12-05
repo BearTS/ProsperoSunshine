@@ -187,7 +187,7 @@ def pads_now():
     return pads
 
 
-def pass_now():
+def pass_now(game_in_front=True):
     """SEATS' pass line as a record. A request ends as on the host: the guest's stream or the holder's controller going
     (released or ended) ends it, and nobody answering for 90 s."""
     now = time.time()
@@ -199,9 +199,11 @@ def pass_now():
     if PASS["state"] == "idle" and BUSY and holder_on and not ended(TABLET) and now - PASS["at"] >= 30:
         PASS.update(state="pending", at=now)
     if PASS["state"] == "idle":
-        return {"state": "idle", "guest": "-", "holder": "-", "left": "-"}
+        return {"state": "idle", "guest": "-", "holder": "-", "left": "-", "waits": "0"}
     left = str(max(0, int(PASS["at"] + 90 - now + 0.999))) if PASS["state"] == "pending" else "-"
-    return {"state": PASS["state"], "guest": PASS["guest"], "holder": PASS["holder"], "left": left}
+    # The guest's input waits while no game is in front: here the home screen of the busy cycle.
+    waits = "1" if PASS["state"] == "guest" and not game_in_front else "0"
+    return {"state": PASS["state"], "guest": PASS["guest"], "holder": PASS["holder"], "left": left, "waits": waits}
 
 
 def pass_answer(body):
@@ -283,11 +285,12 @@ def overview():
         "upnp": {"state": "off", "inner": None, "outer": None},
     }
     if STATE != "old":
-        record["seats"] = {"pads": pads_now(), "profiles": profiles_now(), "pass": pass_now()}
         screens = ({"state": "title", "name": "Gran Turismo 7"}, {"state": "system"},
                    {"state": "title", "name": "ASTRO's PLAYROOM"})
         screen = elapsed() // 8 % len(screens) if BUSY else int(empty)
         record["foreground"] = screens[screen]
+        record["seats"] = {"pads": pads_now(), "profiles": profiles_now(),
+                           "pass": pass_now(screens[screen]["state"] != "system")}
     return record
 
 

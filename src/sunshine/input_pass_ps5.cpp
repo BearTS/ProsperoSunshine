@@ -45,31 +45,31 @@ bool streams(const input_raw_t &input, int nr) {
     return prospero::still_streams(input.streaming, input.streaming_known, input.owner[nr]);
 }
 
-// The slot of the host's pad the game reads: the one seated in the profile in front, or else one the console gave that
-// profile (added unbound, prospero::unbound_ok); -1 for none. A pad whose device no longer streams (kept on the console
-// after its stream ended) holds nothing: nobody could answer for it. front: that profile, 0 when the console didn't say.
+// The profile the holder's controller plays as: the console's word, else where the host seated it; 0 when neither says.
+uint32_t plays_as(const input_raw_t &input, int h) {
+    if (uint32_t owner = 0; ps_profile_owner(ps_pad_device_id(input.pads[h]), &owner) == 0 && owner && owner != PS_PAD_NO_USER)
+        return owner;
+    return input.seat[h];
+}
+
+// The slot of the host's pad the game reads, among the pads that play as the profile in front (plays_as, as pass_tick's
+// once-a-second check reads it, so no request is posted for a pad the console moved away and ended a second later): the
+// one the host seated there, else the first other (added unbound, prospero::unbound_ok, or moved there by the console);
+// -1 for none. A pad whose device no longer streams (kept on the console after its stream ended) holds nothing: nobody
+// could answer for it. front: that profile, 0 when the console didn't say.
 int holder_slot(const input_raw_t &input, uint32_t &front) {
     front = 0;
     if (ps_profile_foreground(&front) != 0 || !front) {
         front = 0;
         return -1;
     }
-    for (int m = 0; m < MAX_GAMEPADS; ++m)
-        if (input.pads[m] && input.seat[m] == front && streams(input, m)) return m;
+    int other = -1;
     for (int m = 0; m < MAX_GAMEPADS; ++m) {
-        uint32_t owner = 0;
-        if (input.pads[m] && !input.seat[m] && streams(input, m) &&
-            ps_profile_owner(ps_pad_device_id(input.pads[m]), &owner) == 0 && owner == front)
-            return m;
+        if (!input.pads[m] || !streams(input, m) || plays_as(input, m) != front) continue;
+        if (input.seat[m] == front) return m;
+        if (other < 0) other = m;
     }
-    return -1;
-}
-
-// The profile the holder's controller plays as: the console's word, else where the host seated it; 0 when neither says.
-uint32_t plays_as(const input_raw_t &input, int h) {
-    if (uint32_t owner = 0; ps_profile_owner(ps_pad_device_id(input.pads[h]), &owner) == 0 && owner && owner != PS_PAD_NO_USER)
-        return owner;
-    return input.seat[h];
+    return other;
 }
 
 // Whether the device with this certificate may ask from slot nr (prospero::may_ask), but for the slot watching: called
@@ -108,7 +108,11 @@ prospero::PassAsk pass_ask(input_raw_t &input, int nr, std::chrono::steady_clock
         asked.holder = h;
         asked.holder_device = input.owner[h];
     } else if (front && input.pass.table_quiet(now)) {
-        asked.holder_kind = prospero::PassAsk::Holder::unknown;  // its notice came lately: no read for none
+        // Its notice came lately: no read for none. A controller at the console that went meanwhile stays unknown until
+        // the gap ends, so this ask posts nothing.
+        BOOST_LOG(debug) << "PS5 virtual pad "sv << nr
+                         << ": asks for the controller, the console's table not read (its notice came lately)"sv;
+        asked.holder_kind = prospero::PassAsk::Holder::unknown;
     } else if (front) {
         std::string note;
         const auto at_console = controller_at_console_on(input, front, note);

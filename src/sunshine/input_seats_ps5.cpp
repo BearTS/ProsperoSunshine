@@ -1384,6 +1384,7 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
             for (const auto &entry : input.sign_out_at) pending.push_back({entry.user, seconds(entry.at - now)});
             pass.state = input.pass.current();
             pass.left_s = input.pass.seconds_left(now);
+            pass.waits = pass.state == prospero::PassState::guest && !input.game_in_front;
             if (pass.state != prospero::PassState::idle) {
                 pass_guest = input.pass.guest_device();
                 pass_holder = input.pass.holder_device();

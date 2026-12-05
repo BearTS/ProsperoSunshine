@@ -155,20 +155,24 @@ int main() {
     // Passing the controller: one line after the profiles while the platform tells (it always does).
     {
         PassFacts pass;
-        assert(pass_line(pass) == "pass state=idle guest=- holder=- left=-");
+        assert(pass_line(pass) == "pass state=idle guest=- holder=- left=- waits=0");
         pass.guest = "UUID-B";  // left over from what ended: not shown
         pass.left_s = 12;
-        assert(pass_line(pass) == "pass state=idle guest=- holder=- left=-");
+        assert(pass_line(pass) == "pass state=idle guest=- holder=- left=- waits=0");
         pass = {PassState::pending, "UUID-B", "UUID-A", 63};
-        assert(pass_line(pass) == "pass state=pending guest=UUID-B holder=UUID-A left=63");
+        assert(pass_line(pass) == "pass state=pending guest=UUID-B holder=UUID-A left=63 waits=0");
         pass = {PassState::guest, "UUID-B", "", 63};
-        assert(pass_line(pass) == "pass state=guest guest=UUID-B holder=- left=-");
+        assert(pass_line(pass) == "pass state=guest guest=UUID-B holder=- left=- waits=0");
+        pass.waits = true;  // the guest's input waits for a game in front
+        assert(pass_line(pass) == "pass state=guest guest=UUID-B holder=- left=- waits=1");
+        pass = {PassState::pending, "UUID-B", "UUID-A", 63, true};  // only a driving guest's input waits
+        assert(pass_line(pass) == "pass state=pending guest=UUID-B holder=UUID-A left=63 waits=0");
         pass = {PassState::pending, "has space", "UUID-A", -1};
-        assert(pass_line(pass) == "pass state=pending guest=- holder=UUID-A left=-");
+        assert(pass_line(pass) == "pass state=pending guest=- holder=UUID-A left=- waits=0");
         SeatFacts facts{{host}, {profile}, PassFacts{PassState::pending, "UUID-B", "UUID-A", 9}};
         const std::string with_pass = seats_answer(facts);
         assert(with_pass == "OK " + pad_line(host) + "\nOK " + profile_line(profile) +
-                                "\nOK pass state=pending guest=UUID-B holder=UUID-A left=9\nEND");
+                                "\nOK pass state=pending guest=UUID-B holder=UUID-A left=9 waits=0\nEND");
         const auto read = web::seats(web::ok_lines(with_pass));
         assert(read.pass && read.pass->at("state") == "pending" && read.pass->at("guest") == "UUID-B");
         assert(read.pass->at("holder") == "UUID-A" && read.pass->at("left") == "9");

@@ -689,8 +689,9 @@ function streamPlay(data, s) {
   if (uuid && pass && pass.state === 'guest' && pass.guest === uuid) {
     const held = padsOf(data).find((p) => p.uuid === pass.holder && p.state === 'on' && p.as !== '-');
     const passedAs = held ? [held.as] : [];
-    // With no game in front its input waits (the host holds it back until a game is there again).
-    if (data.foreground && data.foreground.state === 'system') {
+    // With no game in front (the home screen, a media app, the store) its input waits: the host holds it back until a game
+    // is there again, and says so on the pass line.
+    if (pass.waits === '1') {
       return { plays: false, waits: true, as: passedAs, pads,
         why: `Input waits until a game is in front. It plays ${nameOf(data, pass.holder)}'s controller.` };
     }

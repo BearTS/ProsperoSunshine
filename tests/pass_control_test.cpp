@@ -501,6 +501,7 @@ int main() {
     assert(holder_check(false, true, 5, 5) == HolderCheck::pad_gone && holder_check(false, false, 0, 0) == HolderCheck::pad_gone);
     assert(holder_check(true, false, 5, 5) == HolderCheck::left);
     assert(holder_check(true, true, 5, 6) == HolderCheck::other_front);
+    assert(holder_check(true, false, 5, 6) == HolderCheck::other_front);  // not held back a look by the ended stream
     assert(holder_check(true, true, 0, 6) == HolderCheck::holds && holder_check(true, true, 5, 0) == HolderCheck::holds);
     {
         const std::vector<std::string> streaming{"a", "b"};

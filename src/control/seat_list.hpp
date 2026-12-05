@@ -52,12 +52,13 @@ struct ProfileFacts {
 };
 
 // Passing the controller (input/pass_control.hpp): no request, one waiting for the holder's answer, or a guest driving
-// the holder's controller; the two devices by uuid (empty for none or one the host doesn't know) and the seconds left to
-// answer (-1 when nothing waits).
+// the holder's controller; the two devices by uuid (empty for none or one the host doesn't know), the seconds left to
+// answer (-1 when nothing waits) and whether the guest's input waits for a game in front (only while it drives).
 struct PassFacts {
     PassState state = PassState::idle;
     std::string guest, holder;
     long long left_s = -1;
+    bool waits = false;
 };
 
 struct SeatFacts {
@@ -150,15 +151,17 @@ inline std::string profile_line(const ProfileFacts &profile) {
            " controllers=" + (profile.controllers < 0 ? std::string("-") : std::to_string(profile.controllers));
 }
 
-// "pass state=<idle|pending|guest> guest=<uuid|-> holder=<uuid|-> left=<seconds|->": SEATS, after "OK ". guest and holder
-// while a request waits or a turn runs; left while a request waits.
+// "pass state=<idle|pending|guest> guest=<uuid|-> holder=<uuid|-> left=<seconds|-> waits=<0|1>": SEATS, after "OK ".
+// guest and holder while a request waits or a turn runs; left while a request waits; waits 1 while the guest drives and
+// its input is held back because no game is in front (a media app, the store and the home screen alike).
 inline std::string pass_line(const PassFacts &pass) {
     static constexpr const char *states[] = {"idle", "pending", "guest"};
     const bool idle = pass.state == PassState::idle;
     return std::string("pass state=") + states[static_cast<int>(pass.state)] +
            " guest=" + (idle ? std::string("-") : seat_detail::word(pass.guest)) +
            " holder=" + (idle ? std::string("-") : seat_detail::word(pass.holder)) +
-           " left=" + seat_detail::seconds(pass.state == PassState::pending ? pass.left_s : -1);
+           " left=" + seat_detail::seconds(pass.state == PassState::pending ? pass.left_s : -1) +
+           " waits=" + (pass.state == PassState::guest && pass.waits ? "1" : "0");
 }
 
 // The whole answer: the controllers by slot, then the profiles in the order given, then passing the controller, then END.
