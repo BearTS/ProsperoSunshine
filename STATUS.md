@@ -113,6 +113,23 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
 
 ## Neuere Nachweise
 
+### Release 0.8.0, CI-Dateien auf der Konsole (2026-12-05, 13.00)
+
+Konsolenrunde p88 mit den CI-Dateien des Tags `v0.8.0` (`4f516003`), für dauernd installiert: App `v01.000.036`, Host-Datei,
+Kopie im Autoload-Slot und ELF der App bytegleich mit dem aus dem Archiv. `Restart host` in der App brachte
+`0.8.0 commit=4f516003` und `controller_table=ready`, Steuer-Socket nur lokal.
+
+- **Streams, Startbildschirm, 30 s:** H.264 1080p60 1795 Bilder, HEVC 1080p60 1793, HEVC 4K60 1784; je 0 fehlend, jedes
+  Bild dekodiert.
+- **Ein Gerät mit Controller und die Webseite:** Das Pad spielte als User1 und ging nach dem Stream; `/api/overview` mit
+  `seats` (samt `pass`), `foreground` und `link`.
+- **Den Controller weitergeben:** Bitten, Annehmen durch Halten, der Gast steuert, Zurückholen durch Tippen, jeder Schritt
+  in `SEATS` (`as` = User1).
+- **Debug-Datei aus dem Speicher:** `0.8.0-debug commit=4f516003`, Selbsttest `problems=0`, H.264 1794 Bilder, 0 fehlend.
+- **Stopps:** 3, jeder mit `exit_value=0`, ohne Coredump. Beim Schließen der App stand im Kernel-Log
+  `Exit spawn failed : 0x80aa001a`, ohne Absturz; ob das schon früher so war, sagt kein aufbewahrtes Log.
+- **Danach:** Zustandsdateien bytegleich mit vorher, kein `control_lan`.
+
 ### Release 0.8.0 auf der Konsole, lokaler Build (2026-12-05, 13.00)
 
 Konsolenrunde mit dem Kandidaten `aa11a842`, normal installiert: App `v01.000.036`, Host-Datei, Kopie im Autoload-Slot
