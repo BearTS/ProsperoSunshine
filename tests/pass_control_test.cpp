@@ -351,6 +351,17 @@ int main() {
         held.at(t0 + 10s, up | square);
         step = race.answer(PassAction::decline, "guest", result, t0 + 13005ms);
         assert(result == PassAnswer::nothing_waits && step.hand == Hand::to_guest && race.current() == PassState::guest);
+        // An answer naming another device while the clock settles: another device's request, whatever the clock did.
+        PassControl<16> stale;
+        pending(stale);
+        Pad hold{stale, holder_slot, {}};
+        hold.at(t0 + 10s, up | square);
+        step = stale.answer(PassAction::accept, "other", result, t0 + 13005ms);
+        assert(result == PassAnswer::other_guest && step.hand == Hand::to_guest && stale.current() == PassState::guest);
+        PassControl<16> stale_late;
+        pending(stale_late);
+        step = stale_late.answer(PassAction::accept, "other", result, t0 + 95s);
+        assert(result == PassAnswer::other_guest && notice(step, PassNotice::expired));
     }
 
     // Take back: a tap of Up+Square by the holder, any time in the turn, no cooldown; the holder's other taps and the

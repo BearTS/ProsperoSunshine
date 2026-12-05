@@ -23,8 +23,9 @@ than the one for Windows.
   nothing on the console changes. One request at a time, 90 s to answer, one request per device per 90 s. The friend
   never gets PS or Create, can't switch profiles, and waits while no game is in front. The Players tab shows the request
   with Accept and Decline, and the passed controller with Take back; `SEATS` has a `pass` line, and the control socket a
-  `PASS` command. Not yet when the game's controller is one at the console (a DualSense in the room). Not tried on a
-  console yet.
+  `PASS` command. Not yet when the game's controller is one at the console (a DualSense in the room), nor while one at
+  the console plays as the player's profile beside the stream's controller (the game may read either). The friend's own
+  keyboard and mouse don't act as the player's profile meanwhile. Not tried on a console yet.
 
 ### Changed
 

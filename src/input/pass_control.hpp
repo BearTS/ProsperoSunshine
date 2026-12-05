@@ -300,13 +300,15 @@ public:
 
     // The web page's Accept, Decline and Take back, for the request or turn of this device (its certificate).
     PassStep answer(PassAction action, const std::string &device, PassAnswer &result, clock::time_point now) {
-        // What the clock decided first: the holder's hold accepted already, or the request expired.
+        // What the clock decided first: the holder's hold accepted already, or the request expired. An answer for another
+        // device's request says so, as it would have without the clock.
+        const bool theirs = !device.empty() && device == guest_device_;
         if (auto step = settle(now)) {
-            result = *step->notice == PassNotice::expired
-                         ? (action == PassAction::take_back ? PassAnswer::not_passed : PassAnswer::expired)
-                     : action == PassAction::accept  ? PassAnswer::done
-                     : action == PassAction::decline ? PassAnswer::nothing_waits
-                                                     : PassAnswer::not_passed;
+            result = action == PassAction::take_back        ? PassAnswer::not_passed
+                     : !theirs                              ? PassAnswer::other_guest
+                     : *step->notice == PassNotice::expired ? PassAnswer::expired
+                     : action == PassAction::accept         ? PassAnswer::done
+                                                            : PassAnswer::nothing_waits;
             return *step;
         }
         const PassState wanted = action == PassAction::take_back ? PassState::guest : PassState::pending;
