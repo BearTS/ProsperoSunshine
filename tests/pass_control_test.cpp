@@ -631,7 +631,10 @@ int main() {
     {
         assert(!handover_holds(0, 0, 0, 0, 0, 0, 0));
         assert(handover_holds(cross, 0, 0, 0, 0, 0, 0) && handover_holds(moonlight::home, 0, 0, 0, 0, 0, 0));
-        assert(handover_holds(0, 1, 0, 0, 0, 0, 0) && handover_holds(0, 0, trigger_threshold - 1, 0, 0, 0, 0));
+        // A trigger resting a few steps above 0 is let go (it would keep the gate shut for the turn); from the threshold on
+        // it is held.
+        assert(!handover_holds(0, 1, 0, 0, 0, 0, 0) && !handover_holds(0, 0, trigger_threshold - 1, 0, 0, 0, 0));
+        assert(handover_holds(0, trigger_threshold, 0, 0, 0, 0, 0) && handover_holds(0, 0, 255, 0, 0, 0, 0));
         assert(!wakes_pad(0, 0, trigger_threshold - 1, 0, 0, 0, 0));
         assert(handover_holds(0, 0, 0, 7000, 0, 0, 0) && !wakes_pad(0, 0, 0, 7000, 0, 0, 0));  // the review's stick
         assert(!handover_holds(0, 0, 0, stick_drift, -stick_drift, stick_drift, -stick_drift));

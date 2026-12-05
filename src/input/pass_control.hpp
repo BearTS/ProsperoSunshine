@@ -515,11 +515,13 @@ constexpr uint32_t guest_buttons(uint32_t pressed) { return pressed & ~(moonligh
 inline constexpr int stick_drift = 3277;
 
 // Whether a client's state holds something the console would get, as a handover's gate counts it: any button, a trigger
-// above 0 (the analog value reaches the console from 1 on, below trigger_threshold too), a stick beyond stick_drift.
-// Stricter than wakes_pad, which decides only whether a controller joins.
+// at trigger_threshold or more (where L2 or R2 counts as pressed), a stick beyond stick_drift. A trigger below that counts
+// as let go: a worn trigger at rest can report a few steps above 0 for good, and the gate would stay shut for the whole
+// turn; the console then gets only an analog value that small, no press, and games' trigger dead zones swallow it. Stricter
+// than wakes_pad on the sticks, which decides only whether a controller joins.
 constexpr bool handover_holds(uint32_t flags, uint8_t lt, uint8_t rt, int16_t ls_x, int16_t ls_y, int16_t rs_x, int16_t rs_y) {
     const auto off = [](int16_t v) { return v > stick_drift || v < -stick_drift; };
-    return flags || lt || rt || off(ls_x) || off(ls_y) || off(rs_x) || off(rs_y);
+    return flags || lt >= trigger_threshold || rt >= trigger_threshold || off(ls_x) || off(ls_y) || off(rs_x) || off(rs_y);
 }
 
 // The one who gets the controller at a handover: what its client holds then stays out of the game until it lets go. The

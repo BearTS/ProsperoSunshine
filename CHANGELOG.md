@@ -25,7 +25,8 @@ than the one for Windows.
   with Accept and Decline, and the passed controller with Take back; `SEATS` has a `pass` line, and the control socket a
   `PASS` command. Not yet when the game's controller is one at the console (a DualSense in the room), nor while one at
   the console plays as the player's profile beside the stream's controller (the game may read either). The friend's own
-  keyboard and mouse don't act as the player's profile meanwhile. Not tried on a console yet.
+  keyboard and mouse don't act as the player's profile meanwhile. Tried on 13.00 with three test clients over the Mario 64
+  demo (`STATUS.md`); not with a controller at the console, nor with a client's keyboard as the friend.
 
 ### Changed
 

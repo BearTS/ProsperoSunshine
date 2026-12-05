@@ -185,7 +185,7 @@ controller of the player's own device. All by button position, on any controller
   the friend (the rumble **Vibration** makes from the console's haptics goes with the host's controller, as without
   passing: the friend feels it when that is the controller passed). The player taps **Up+Square** any time to take it
   back; that tap never reaches the game. Whoever gets the controller has to let go of what they still hold then (a
-  button, a trigger, a stick pushed beyond a tenth of its way, a finger on the touchpad); until then nothing of theirs
+  button, a trigger pressed, a stick pushed beyond a tenth of its way, a finger on the touchpad); until then nothing of theirs
   reaches the game.
 - One request at a time, 90 seconds to answer, then it expires: an accept hold has to be complete within them, and an
   answer from the web page after them gets the expired request. Each device asks at most once every 90 seconds, counted
@@ -205,7 +205,8 @@ The web page's Players tab shows a waiting request with **Accept** and **Decline
 back**. When a controller at the console holds the game (a DualSense in the room), it can't be passed yet: the host
 can't read its buttons, and it never takes a controller away from someone in the room. The same goes when a controller
 at the console plays as the player's profile next to the player's stream controller: the game may read either, so the
-request is refused with a notice and the friend may ask again at once. Not tried on a console yet.
+request is refused with a notice and the friend may ask again at once. Tried on 13.00 with Moonlight test clients
+(`STATUS.md`); not yet with a controller at the console.
 
 **Only the host has PS and Create.** The host is the device whose controller came first while no other was connected; its
 controller plays as the console's user. Every other player is a guest who can only play: their PS and Create presses are
