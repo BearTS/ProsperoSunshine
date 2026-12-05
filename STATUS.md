@@ -97,7 +97,9 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
     Seite der Konsole (Archiv, „Stand 30. Oktober 2026“, Punkt 2 unter „Noch offen“). Seit den Profilkarten bindet der
     Host kein Pad an ein Profil, auf dem die Controller-Liste der Konsole einen Controller zeigt; ein echter DualSense
     steht auf 13.00 in dieser Liste. Ob er sich bei einem Bind auf sein Profil trennt, ist auf 13.00 nicht gemessen (mit
-    dem Werkzeug-Controller nicht: „Profilkarten und die Controller-Liste der Konsole auf 13.00“).
+    dem Werkzeug-Controller nicht: „Profilkarten und die Controller-Liste der Konsole auf 13.00“). Den umgekehrten Weg,
+    einen DualSense, der das Profil eines Stream-Pads übernimmt, zeigt „Ein Controller an der Konsole übernimmt sein Profil
+    vom Stream“; auf 10.20 ist er nicht gemessen.
 14. **Store:** Die Installation aus dem ProsperoStore klappte laut Nutzer einmal (2026-10-31); spätere Versionen sind aus dem
     Store nicht eigens installiert worden.
 15. **IPv6:** Mit `address_family = both` nur im Heimnetz über die link-lokale Adresse der Konsole gemessen. Die Testkonsole
@@ -112,6 +114,47 @@ Issue 36“) und ein Debug-Build in jedem Release („Debug-Build (PR 29) zusamm
     (ab etwa 70 ms hin und zurück fehlen mehr als 7 Bilder, dann kommt ein IDR wie bisher).
 
 ## Neuere Nachweise
+
+### Ein Controller an der Konsole übernimmt sein Profil vom Stream (2026-12-05, 13.00, Debug-Build `202f7ab2` aus dem Speicher, nicht veröffentlicht)
+
+Konsolenrunden p89 (installierter Host 0.8.0) und p90 (Debug-Build `202f7ab2` aus dem Speicher), mit dem echten DualSense
+des Besitzers, dem Mario-64-Demo vorne und Testclients. Uhrzeiten aus dem Kernel-Log.
+
+**Vorher, 0.8.0 (p89):**
+- DualSense eingeschaltet, während kein Stream-Pad auf User1 saß: `[Assign]` auf User1, keine Frage.
+- DualSense eingeschaltet, während das Pad eines Streams auf User1 saß (zweimal, beide Male mit einem Gast, der das Pad
+  über das Weitergeben steuerte): `[RunBusTransitionNewDevice] ret : -2135556047` (`0x80b60031`), dann „Who's using this
+  controller?“ (`PfLogin.UserSelectionScreen`).
+- Der Besitzer wählte User1: `[Assign]` des DualSense auf User1, dann `sceMbusDisconnectDevice(<Pad des Hosts>) : 0`. Das
+  Pad blieb trotzdem auf dem Bus, mit User1 als Besitzer, bis der Host es am Ende des Streams 8 bis 8,5 Minuten später
+  entfernte.
+- Der Gast steuerte weiter (er drückte alle rund 16 s Options, das Demo reagierte), der DualSense tat im Spiel nichts
+  (beides vom Besitzer am Fernseher gesehen). Der Host merkte nichts.
+
+**Nachher, mit dem Nachgeben (p90):** Der Host liest die Controller-Liste der Konsole einmal pro Sekunde, solange eines
+seiner Pads in einem Profil sitzt, und nimmt sein Pad beim zweiten Lesen in Folge mit einem fremden Controller auf dem
+Profil von der Konsole.
+- **Ohne Gast:** Zuordnung des DualSense um 15:02:41,474, Entfernen des Stream-Pads (`DEVICE_REMOVED … REASON:1`) um
+  15:02:42,787, 1,3 s danach; `sunshine.log`: `PS5 virtual pad 0 left its profile: a controller at the console plays as it
+  now (table 0.1 ms)`. Der DualSense steuerte, die Tastendrücke des Streams nicht mehr (Besitzer). Die nächsten Drücke
+  des Streams: `not added: a controller at the console is on its profile`. DualSense aus (`DEVICE_REMOVED` 15:03:35,5),
+  beim nächsten Druck saß das Pad des Streams 1,7 s später wieder auf User1, ohne Frage, und steuerte (Besitzer).
+- **Mit Gast:** Zuordnung um 15:08:13,038, Entfernen um 15:08:14,671, 1,6 s danach; `PS5 pass: the holder's controller no
+  longer plays`, dann `left its profile`. Der DualSense steuerte, der Gast nicht mehr (Besitzer).
+- 0 fehlende Bilder in den Streams, kein Absturz. Den Neustart der Konsole zwischen den beiden Starts des Debug-Builds
+  machte der Besitzer selbst; im Kernel-Log davor steht nichts vom Host.
+
+Nicht gemessen: 10.20, ein Controller einer anderen Art an der Konsole, ein Pad, das die Konsole ohne den Host gesetzt hat
+(ohne libSceMbus), und eine Entfernung, die die Konsole ablehnt (dafür versucht es der Host dreimal).
+
+### Fernseher im Standby bei 4K-Ausgabe (2026-12-05, 13.00, Issue 73)
+
+Ausgabe auf 4K, Fernseher des Besitzers im Standby, HDMI-Kabel steckt, installierter Host 0.8.0: H.264 1080p60 auf dem
+Startbildschirm 60 s (3593 Bilder, 0 fehlend), über dem Mario-64-Demo 60 s und 180 s (je ein Entzug beim Start des Titels,
+sonst keiner), HEVC 3840x2160@60 60 s (3582 Bilder, 0 fehlend). Die Konsole gab weiter `3840_2160P_5994` über HDMI aus,
+der Host las `video out mode 0x13c` wie bei eingeschaltetem Fernseher. Den Fehler des Melders (TCL, 12.40: die Aufnahme
+geht immer wieder verloren) zeigte dieser Fernseher nicht. Das Einschalten des Fernsehers während eines Streams kostete
+einen Entzug (`0x81950009`, 1581 ms bis zur Wiederöffnung).
 
 ### Release 0.8.0, CI-Dateien auf der Konsole (2026-12-05, 13.00)
 

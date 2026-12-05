@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A controller at the console can take its profile over from a stream.** Turning a DualSense on while a stream's
+  controller played as its profile, and picking that profile at the console's "Who's using this controller?", left the
+  stream's controller in it: the game went on reading only that one, also while a friend drove it, and the DualSense did
+  nothing. The host now takes its controller off within about two seconds, ends a friend's turn with it, and the stream
+  only watches while the controller at the console plays as the profile; a profile the host signed in for the stream is
+  that player's from then on. Tried on 13.00 with a DualSense, with and without a friend's turn (`STATUS.md`).
+
 ## 0.8.0 (2026-12-05)
 
 Tried on a PS5 Pro with 10.20 (`STATUS.md`) by the contributor of PR 70, before the change below for devices that can

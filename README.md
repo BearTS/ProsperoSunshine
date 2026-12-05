@@ -205,8 +205,9 @@ The web page's Players tab shows a waiting request with **Accept** and **Decline
 back**. When a controller at the console holds the game (a DualSense in the room), it can't be passed yet: the host
 can't read its buttons, and it never takes a controller away from someone in the room. The same goes when a controller
 at the console plays as the player's profile next to the player's stream controller: the game may read either, so the
-request is refused with a notice and the friend may ask again at once. Tried on 13.00 with Moonlight test clients
-(`STATUS.md`); not yet with a controller at the console.
+request is refused with a notice and the friend may ask again at once. Someone in the room who turns a DualSense on and
+picks the player's profile at the console's question takes the controller over, and the friend's turn ends (see "A
+controller at the console"). Tried on 13.00 with Moonlight test clients and a DualSense at the console (`STATUS.md`).
 
 **Only the host has PS and Create.** The host is the device whose controller came first while no other was connected; its
 controller plays as the console's user. Every other player is a guest who can only play: their PS and Create presses are
@@ -327,6 +328,14 @@ device's keyboard and mouse wait the same way; once they are on the console they
 another device's controller joins that profile. Anything else at the console on a profile (a device the console lists
 with another kind than a controller, which another kind of controller may be) keeps the rule from before the list for
 that profile (below).
+
+**Taking a profile over at the console:** turning a controller on at the console while a stream's controller plays as
+its profile brings up the console's "Who's using this controller?". Once that profile is picked there, the host takes
+the stream's controller off within about two seconds, the console says so, and the game reads the controller at the
+console. Until now the stream's controller stayed and the game read only that one (measured on 13.00 with a DualSense,
+`STATUS.md`). The stream then only watches as above, and its next press after that controller is off plays as the
+profile again; a device with a list of profiles joins its next free one instead. A friend's turn with that controller
+ends. A profile the host signed in for the stream is that player's from then on, and the host doesn't sign it out.
 
 A profile someone signed in at the console without a controller on it is free: its card plays, and so does a device's
 list or the console's user. The host doesn't sign it in (it already is), and it never signs it out: after the stream the
