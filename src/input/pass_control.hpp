@@ -314,6 +314,12 @@ public:
     bool withheld(std::size_t nr) const { return state_ == PassState::guest && static_cast<int>(nr) == holder_; }
     // Slot nr's request waits: its own controller doesn't try to join meanwhile.
     bool waits(std::size_t nr) const { return state_ == PassState::pending && static_cast<int>(nr) == guest_; }
+    // Whether the device with this certificate may ask again as far as its own wait goes (ask_gap from its last request):
+    // the watching notice names the ask combo only then, as an ask meanwhile only gets "Wait N s".
+    bool may_ask_again(const std::string &device, clock::time_point now) const {
+        const auto found = guests_.find(device);
+        return found == guests_.end() || !found->second.asked || now - *found->second.asked >= pass::ask_gap;
+    }
     // The device with this certificate asked for the controller, and its request waits or it drives.
     bool guest_device_is(const std::string &device) const {
         return state_ != PassState::idle && !device.empty() && device == guest_device_;

@@ -349,7 +349,7 @@ void pass_slot_gone(input_raw_t &input, int nr, bool reconnect) {
 
 std::string pass_hint_for(input_raw_t &input, const std::string &cert, int nr) {
     if (cert.empty() || !input.game_in_front || input.pass.current() != prospero::PassState::idle) return {};
-    if (!may_ask_from(input, cert, nr)) return {};
+    if (!may_ask_from(input, cert, nr) || !input.pass.may_ask_again(cert, std::chrono::steady_clock::now())) return {};
     uint32_t front = 0;
     const int h = holder_slot(input, front);
     if (h < 0 || input.owner[h] == cert) return {};

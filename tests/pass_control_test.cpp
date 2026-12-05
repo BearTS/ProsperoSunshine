@@ -276,6 +276,9 @@ int main() {
         holder.at(t0 + 10s, down | square);
         holder.at(t0 + 10100ms, 0);
         assert(notice(holder.last, PassNotice::declined));
+        // Its wait, for the watching notice's hint: by the device, from its request.
+        assert(!pass.may_ask_again("guest", t0 + 89s) && pass.may_ask_again("guest", t0 + 90s));
+        assert(pass.may_ask_again("other", t0 + 11s));
         // The same device from another slot (it reconnected).
         PassStep step = pass.ask(asking(other_slot, "guest"), t0 + 89s);
         assert(notice(step, PassNotice::wait) && step.seconds == 1);
