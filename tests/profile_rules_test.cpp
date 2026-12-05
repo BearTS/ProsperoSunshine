@@ -406,6 +406,25 @@ int main() {
         assert(controllers_at_console(both, 0, own) == 0);
         assert(table_unknown_why(both, user1, own).empty() && table_unknown_why(read(-1, {}), user1, own) == "unread");
 
+        // Giving way: the host's seated controller goes on the second read in a row with a controller at the console on its
+        // profile, not on one; a read that can't tell, or one without it, starts anew.
+        {
+            int looks = 0;
+            assert(!gives_way(controller_at_console(own_only, user1, own), looks) && looks == 0);
+            assert(!gives_way(controller_at_console(both, user1, own), looks) && looks == 1);
+            assert(gives_way(controller_at_console(both, user1, own), looks) && looks == 2);
+            looks = 0;
+            assert(!gives_way(Answer::yes, looks));
+            assert(!gives_way(Answer::unknown, looks) && looks == 0);
+            assert(!gives_way(Answer::yes, looks));
+            assert(!gives_way(Answer::no, looks) && looks == 0);
+            assert(!gives_way(Answer::yes, looks) && gives_way(Answer::yes, looks));
+            // Another profile's controller at the console doesn't count.
+            looks = 0;
+            assert(!gives_way(controller_at_console(both, user2, own), looks) &&
+                   !gives_way(controller_at_console(both, user2, own), looks));
+        }
+
         // The read of every device (S2): the system's own devices (no owner) don't count; another kind of device on a
         // profile that isn't the host's makes that profile unknown, and only a "no" becomes unknown: a controller at the
         // console stays one. Run B on 13.00 listed types 4, 5 and 2 with owner 0xff.

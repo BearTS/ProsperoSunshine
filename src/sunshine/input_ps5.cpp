@@ -179,6 +179,7 @@ static void poll_pad_output(std::stop_token stop, input_raw_t *input) {
                 keep_owners(*input);
                 sign_out_due(*input);
             }
+            give_way(*input);
             close_welcome(*input);
             for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
                 if (!input->pads[nr]) {

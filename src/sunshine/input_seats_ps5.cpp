@@ -173,8 +173,9 @@ void tell_controller_table(bool start) {
 namespace {
 
 // The console's controller table, read once (profile_seat.h, prospero::controller_table): the controllers, then every
-// device; us: how long both took.
-prospero::ControllerTable read_controller_table(long long &us) {
+// device; us: how long both took. tell: the log's line on how full the read of every device is may come (at most once a
+// minute); not for give_way's read once a second, which would bring it every minute of every stream.
+prospero::ControllerTable read_controller_table(long long &us, bool tell = true) {
     ps_bus_controller found[PS_CONTROLLER_TABLE_SIZE];
     ps_bus_device all[PS_CONTROLLER_TABLE_SIZE];
     int count = 0, all_count = 0;
@@ -196,7 +197,7 @@ prospero::ControllerTable read_controller_table(long long &us) {
     static std::atomic<std::chrono::steady_clock::rep> records_told{0};
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     auto last = records_told.load();
-    if (all_count >= 0 && (last == 0 || now - std::chrono::steady_clock::duration(last) >= 60s) &&
+    if (tell && all_count >= 0 && (last == 0 || now - std::chrono::steady_clock::duration(last) >= 60s) &&
         records_told.compare_exchange_strong(last, now.count()))
         BOOST_LOG(info) << "PS5 input: the console's device table had "sv << all_count << " records of "sv
                         << PS_CONTROLLER_TABLE_SIZE << ", "sv << std::max(count, 0) << " of them controllers, "sv
@@ -240,10 +241,10 @@ struct at_console_t {
     prospero::Answer on(uint32_t user) const { return prospero::controller_at_console(table, user, own); }
 };
 
-// Caller holds input.mutex.
-at_console_t at_console(const input_raw_t &input) {
+// Caller holds input.mutex. tell: as read_controller_table's.
+at_console_t at_console(const input_raw_t &input, bool tell = true) {
     at_console_t console;
-    console.table = read_controller_table(console.us);
+    console.table = read_controller_table(console.us, tell);
     auto devices = own_devices(input);
     devices.removed = removed_devices();
     console.own = prospero::own_bus_ids(devices);
@@ -661,9 +662,10 @@ static bool keep_owner(input_raw_t &input, uint64_t device, uint32_t seat, bus_o
 }
 
 // A seated pad that the bus gives to nobody for unseated_after is said so in the log, once, and again when it plays as its
-// profile again. Nothing else is done about it: whether a controller at the console took the profile, someone signed it
-// out there or the bus only doesn't say isn't known from here (not measured with a controller at the console yet), and
-// the web page's Players view shows such a pad. Caller holds input.mutex.
+// profile again. Nothing else is done about it: whether someone signed the profile out there or the bus only doesn't say
+// isn't known from here, and the web page's Players view shows such a pad. A DualSense that took the profile at the
+// console's question left the pad in it on the bus (13.00, STATUS.md): give_way sees that one in the controller table.
+// Caller holds input.mutex.
 constexpr auto unseated_after = 2s;
 
 static void note_unseated(input_raw_t &input, int nr, bus_owner_t seen, bool seated_back) {
@@ -1439,11 +1441,102 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
     return facts;
 }
 
+namespace {
+
+// What take_off did with one controller.
+struct taken_off_t {
+    bool removed = false;  // it went; false: the console refused to remove it, and it stays as it was
+    int removal_rc = 0, neutral_rc = 0;
+    bool holds = false;  // its client held something: a press after letting go adds it again
+    uint32_t seated = 0;  // the profile it sat in
+};
+
+// Takes slot nr's controller off the console (release_pads, give_way). input/pad_release.hpp has the rules: only the
+// removal decides whether it went, one the console refused to remove stays as it was (on the console, in its profile,
+// with its handle, so the same call can try again), and a slot whose client held something waits for it to let go. A
+// guest driving it gives it back first, also if the console then refuses to remove it. Caller holds input.mutex.
+taken_off_t take_off(input_raw_t &input, int nr) {
+    taken_off_t off;
+    off.seated = input.seat[nr];
+    const gamepad_state_t &held = input.last_state[nr];
+    off.holds = prospero::wakes_pad(held.buttonFlags, held.lt, held.rt, held.lsX, held.lsY, held.rsX, held.rsY);
+    pass_pad_gone(input, nr);
+    off.removal_rc = ps_pad_remove(input.pads[nr], &off.neutral_rc);
+    if (prospero::pad_removal(off.neutral_rc, off.removal_rc) == prospero::PadRemoval::refused) return off;
+    off.removed = true;
+    removed_device();
+    input.pads[nr] = nullptr;
+    set_motors(input, nr, 0, 0);
+    set_triggers(input, nr, prospero::triggers_off);
+    input.seat[nr] = 0;
+    input.roles.detach(nr);
+    forget_pad_state(input, nr);  // with the X held for the console's welcome screen, if this pad held it
+    input.switch_since[nr] = {};
+    input.switch_done[nr] = false;
+    prospero::pad_released(
+        {input.waiting[nr], input.spectating[nr], input.released[nr], input.release_gate[nr], input.watch_tried[nr]}, off.holds);
+    input.watch_told[nr] = {};
+    input.pass_barred[nr] = true;  // it may ask for the controller only after it joined again
+    input.give_way_looks[nr] = 0;
+    input.give_way_refused[nr] = false;
+    return off;
+}
+
+}  // namespace
+
+// A controller at the console took the profile a controller of the host's sits in (prospero::gives_way): the host's goes,
+// as from the web page, and the profile is the player's at the console now. The host no longer signs it out, if it signed
+// it in (HostProfiles::forget), and the stream only watches while that controller plays as it (join_block): its next
+// press says so, and joins once that one is off. A request or turn about it ends (take_off). Once a second while a
+// controller of the host's sits in a profile, with the table read for it; not while the table isn't up (the read can't
+// tell then). Caller holds input.mutex.
+void give_way(input_raw_t &input) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - input.give_way_checked < 1s) return;
+    input.give_way_checked = now;
+    bool seated = false;
+    for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
+        if (input.pads[nr] && input.seat[nr]) {
+            seated = true;
+            continue;
+        }
+        input.give_way_looks[nr] = 0;
+        input.give_way_refused[nr] = false;
+    }
+    if (!seated || controller_table_told.load() <= 0) return;
+    const auto console = at_console(input, false);
+    for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
+        if (!input.pads[nr] || !input.seat[nr]) continue;
+        if (!prospero::gives_way(console.on(input.seat[nr]), input.give_way_looks[nr])) continue;
+        const std::string cert = input.owner[nr];
+        const auto off = take_off(input, nr);
+        if (!off.removed) {
+            input.give_way_looks[nr] = 0;  // tried again after give_way_looks more reads
+            if (!std::exchange(input.give_way_refused[nr], true))
+                BOOST_LOG(error) << "PS5 virtual pad "sv << nr
+                                 << ": a controller at the console plays as its profile, but the console didn't remove it ("sv
+                                 << off.removal_rc << ", neutral state "sv << off.neutral_rc << "); it is tried again"sv;
+            continue;
+        }
+        BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " left its profile: a controller at the console plays as it now ("sv
+                        << table_note(console, off.seated) << "); the game reads that one, and the stream watches while it plays"sv
+                        << (off.neutral_rc ? " (its neutral state didn't go, which no longer matters)"sv : ""sv);
+        if (input.host_profiles.knows(off.seated)) {
+            input.host_profiles.forget(off.seated);
+            std::erase_if(input.sign_out_at, [&](const auto &p) { return p.user == off.seated; });
+            BOOST_LOG(info) << "PS5 input: a profile the host signed in is the console player's now; the host won't sign it out"sv;
+        }
+        close_kbm_without_pad(input, cert);
+        const auto device = paired_device(cert);
+        ps_notify(((device.name.empty() ? "A device"s : device.name) + "'s controller left " + profile_name(off.seated) +
+                   ": a controller at the console plays as it now")
+                      .c_str());
+    }
+}
+
 // Takes a device's controllers off the console (platform_ps5.hpp), as profiles_changed does with one whose profile was
 // taken away: the slot stays and waits, and a new press adds the controller anew, in the role and the profile it gets
-// then. input/pad_release.hpp has the rules: only the removal decides whether a controller went, one the console refused
-// to remove stays as it was (on the console, in its profile, with its handle, so the same call can try again), and a slot
-// whose client held something waits for it to let go.
+// then (take_off).
 prospero::ReleaseCount release_pads(const std::string &cert) {
     prospero::ReleaseCount count;
     if (cert.empty()) return count;
@@ -1453,37 +1546,20 @@ prospero::ReleaseCount release_pads(const std::string &cert) {
     std::lock_guard lock(input.mutex);
     for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
         if (!input.pads[nr] || input.owner[nr] != cert) continue;
-        const uint32_t seated = input.seat[nr];
-        const gamepad_state_t &held = input.last_state[nr];
-        const bool holds = prospero::wakes_pad(held.buttonFlags, held.lt, held.rt, held.lsX, held.lsY, held.rsX, held.rsY);
-        // A guest driving it gives it back first, also if the console then refuses to remove it.
-        pass_pad_gone(input, nr);
-        int neutral_rc = 0;
-        const int removal_rc = ps_pad_remove(input.pads[nr], &neutral_rc);
-        if (prospero::pad_removal(neutral_rc, removal_rc) == prospero::PadRemoval::refused) {
+        const auto off = take_off(input, nr);
+        if (!off.removed) {
             // Still there, and the host's: its seat, its role and its handle stay, and SEATS goes on showing it.
-            BOOST_LOG(error) << "PS5 virtual pad "sv << nr << " was to be taken off the console from the web page, but the console didn't remove it ("sv
-                             << removal_rc << ", neutral state "sv << neutral_rc << "); it stays as it was"sv;
+            BOOST_LOG(error) << "PS5 virtual pad "sv << nr
+                             << " was to be taken off the console from the web page, but the console didn't remove it ("sv
+                             << off.removal_rc << ", neutral state "sv << off.neutral_rc << "); it stays as it was"sv;
             ++count.refused;
             continue;
         }
-        removed_device();
-        input.pads[nr] = nullptr;
-        set_motors(input, nr, 0, 0);
-        set_triggers(input, nr, prospero::triggers_off);
-        input.seat[nr] = 0;
-        input.roles.detach(nr);
-        forget_pad_state(input, nr);  // with the X held for the console's welcome screen, if this pad held it
-        input.switch_since[nr] = {};
-        input.switch_done[nr] = false;
-        prospero::pad_released({input.waiting[nr], input.spectating[nr], input.released[nr], input.release_gate[nr], input.watch_tried[nr]},
-                               holds);
-        input.watch_told[nr] = {};
-        input.pass_barred[nr] = true;  // it may ask for the controller only after it joined again
         BOOST_LOG(info) << "PS5 virtual pad "sv << nr << " taken off the console from the web page"sv
-                        << (neutral_rc ? " (its neutral state didn't go, which no longer matters)"sv : ""sv)
-                        << (holds ? "; its client holds something, a press after letting go adds it again"sv : "; a new press adds it again"sv);
-        release_profile(input, seated);
+                        << (off.neutral_rc ? " (its neutral state didn't go, which no longer matters)"sv : ""sv)
+                        << (off.holds ? "; its client holds something, a press after letting go adds it again"sv
+                                      : "; a new press adds it again"sv);
+        release_profile(input, off.seated);
         ++count.released;
     }
     if (!count.released) return count;

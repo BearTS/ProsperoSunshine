@@ -202,6 +202,25 @@ inline Answer controller_at_console(const ControllerTable &table, uint32_t user,
     return count < 0 ? Answer::unknown : count ? Answer::yes : Answer::no;
 }
 
+// A controller of the host's that sits in a profile leaves it when a controller at the console plays as that profile too
+// (controller_at_console). Turning a DualSense on while a stream's controller sits in its profile brings up the console's
+// "Who's using this controller?"; once that profile is picked there, the console gives it to the DualSense and calls to
+// disconnect the host's controller, which stays (the call answers 0, the virtual pad stays on the bus in that profile until
+// the host removes it). The game then went on reading the host's controller and nothing of the DualSense, also while
+// another device drove it (passing the controller). Measured on 13.00 on 2026-12-05 (STATUS.md). So the host takes its
+// own off itself. On give_way_looks reads in a row, one a second, so a single odd read doesn't take a player's controller
+// away; a read that can't tell (unknown) starts the count anew, as does one without such a controller. looks: the reads
+// in a row so far, the caller's per controller. Returns whether it goes now.
+constexpr int give_way_looks = 2;
+
+inline bool gives_way(Answer at_console, int &looks) {
+    if (at_console != Answer::yes) {
+        looks = 0;
+        return false;
+    }
+    return ++looks >= give_way_looks;
+}
+
 // Why the table can't be gone by for the profile, for the log ("" when it can): the controllers' read, the read of every
 // device, or another kind of device on it ("other device type 3 0x3000000012345 on it").
 inline std::string table_unknown_why(const ControllerTable &table, uint32_t user, const std::vector<uint64_t> &own) {
