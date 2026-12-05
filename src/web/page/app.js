@@ -671,24 +671,39 @@ function keptPads(data) {
 }
 const isKept = (data, p) => keptPads(data).has(padKey(p));
 
+// The turn while a guest drives the holder's controller (SEATS' pass line), else null.
+const passTurn = (data) => {
+  const pass = data.seats && data.seats.pass;
+  return pass && pass.state === 'guest' ? pass : null;
+};
+// The holder's controller passed to the guest: the holder's pad in the profile the pass line names. It plays for the guest.
+const isPassed = (data, p) => {
+  const turn = passTurn(data);
+  return !!turn && p.state === 'on' && p.uuid === turn.holder && !!turn.as && turn.as !== '-' && p.as === turn.as;
+};
+
 // What a stream does: plays (as which profiles), holds profiles while its input waits, or watches and why. null from a host
 // that doesn't send seats.
 function streamPlay(data, s) {
   if (!data.seats) return null;
   const uuid = s.uuid && s.uuid !== '-' ? s.uuid : '';
   const pads = uuid ? padsOf(data).filter((p) => p.uuid === uuid) : [];
-  const holding = pads.filter((p) => p.state === 'on' && p.as !== '-');
+  // The holder's controller passed to a guest isn't the holder's to play while the turn runs.
+  const holding = pads.filter((p) => p.state === 'on' && p.as !== '-' && !isPassed(data, p));
   const as = [...new Set(holding.map((p) => p.as))];
   if (holding.some((p) => p.waits !== '1')) return { plays: true, as, pads };
   if (holding.length) {
     return { plays: false, waits: true, as, pads,
       why: `Input waits: no game in front, and ${as.map(userName).join(', ')} can't use the console's menus.` };
   }
-  // A guest driving another player's controller (passCard) plays as that player's profile.
   const pass = data.seats.pass;
+  if (uuid && pads.some((p) => isPassed(data, p))) {
+    return { plays: false, passed: true, pads,
+      why: `its controller is passed to ${nameOf(data, pass.guest)}, who plays as ${userName(pass.as)}. Tap Up+Square to take it back.` };
+  }
+  // A guest driving another player's controller (passCard) plays as the profile that controller plays as.
   if (uuid && pass && pass.state === 'guest' && pass.guest === uuid) {
-    const held = padsOf(data).find((p) => p.uuid === pass.holder && p.state === 'on' && p.as !== '-');
-    const passedAs = held ? [held.as] : [];
+    const passedAs = pass.as && pass.as !== '-' ? [pass.as] : [];
     // With no game in front (the home screen, a media app, the store) its input waits: the host holds it back until a game
     // is there again, and says so on the pass line.
     if (pass.waits === '1') {
@@ -850,6 +865,7 @@ function holderLine(data, p) {
   if (stale) notes.push(el('span', { class: 'warn-text', text: 'its device no longer streams' }));
   if (p.problem === 'moved' && p.seat !== '-') notes.push(el('span', { class: 'warn-text', text: `the console moved it here from ${userName(p.seat)}` }));
   if (p.waits === '1') notes.push(el('span', { class: 'warn-text', text: 'input waits: no game in front, and this profile can\'t use the console menus' }));
+  if (isPassed(data, p)) notes.push(el('span', { class: 'muted', text: `passed to ${nameOf(data, passTurn(data).guest)}, who plays on it` }));
   return el('div', { class: `holder${stale || long ? ' bad' : ''}` },
     icon('stream'),
     s ? el('button', { type: 'button', class: 'link', 'data-act': 'stream', 'data-uuid': uuid, text: name,
@@ -950,7 +966,7 @@ function streamCard(data, s) {
       ...play.as.map((id) => el('span', { class: 'who' }, avatar(id), el('span', { text: userName(id) }))),
       el('span', { class: 'warn-text', text: play.why }));
   } else if (play) {
-    playLine = el('div', { class: 'play watch' }, icon('eye'), el('span', {}, el('strong', { text: 'Watches: ' }), play.why));
+    playLine = el('div', { class: 'play watch' }, icon('eye'), el('span', {}, el('strong', { text: play.passed ? 'Passed: ' : 'Watches: ' }), play.why));
   }
   return el('li', { class: `pcard${flash ? ' flash' : ''}`, 'data-key': key },
     el('div', { class: 'pc-head' },
@@ -958,7 +974,7 @@ function streamCard(data, s) {
         title: 'Show this device in Devices' }) : el('span', { class: 'title', text: who }),
       netBadge(s),
       play ? el('span', { class: `badge ${play.plays ? 'plays' : play.waits ? 'waits' : 'watches'}`,
-        text: play.plays ? 'Plays' : play.waits ? 'Input waits' : 'Watches' }) : null),
+        text: play.plays ? 'Plays' : play.waits ? 'Input waits' : play.passed ? 'Passed' : 'Watches' }) : null),
     el('div', { class: 'sub nums' }, // the address may be long (IPv6) and may break; the rest keeps each fact on one line
       ...facts.flatMap((fact, i) => [i ? ' · ' : null, el('span', { class: i ? 'fact' : '', text: fact })])),
     playLine,

@@ -1389,6 +1389,7 @@ prospero::SeatFacts seat_facts(const std::vector<uint32_t> &profiles) {
             if (pass.state != prospero::PassState::idle) {
                 pass_guest = input.pass.guest_device();
                 pass_holder = input.pass.holder_device();
+                pass.as = input.pass_as;
             }
         }
     }

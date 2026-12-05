@@ -191,19 +191,22 @@ def pass_now(game_in_front=True):
     """SEATS' pass line as a record. A request ends as on the host: the guest's stream or the holder's controller going
     (released or ended) ends it, and nobody answering for 90 s."""
     now = time.time()
-    holder_on = any(p["uuid"] == PC and p["state"] == "on" for p in pads_now())
+    held = [p for p in pads_now() if p["uuid"] == PC and p["state"] == "on"]
+    holder_on = bool(held)
     if PASS["state"] != "idle" and (not BUSY or ended(TABLET) or not holder_on):
         PASS.update(state="idle", at=now)
-    if PASS["state"] == "pending" and now - PASS["at"] >= 90:
+    if PASS["state"] == "pending" and now - PASS["at"] > 90:  # the deadline itself belongs to the request
         PASS.update(state="idle", at=now)
     if PASS["state"] == "idle" and BUSY and holder_on and not ended(TABLET) and now - PASS["at"] >= 30:
         PASS.update(state="pending", at=now)
     if PASS["state"] == "idle":
-        return {"state": "idle", "guest": "-", "holder": "-", "left": "-", "waits": "0"}
+        return {"state": "idle", "guest": "-", "holder": "-", "as": "-", "left": "-", "waits": "0"}
     left = str(max(0, int(PASS["at"] + 90 - now + 0.999))) if PASS["state"] == "pending" else "-"
     # The guest's input waits while no game is in front: here the home screen of the busy cycle.
     waits = "1" if PASS["state"] == "guest" and not game_in_front else "0"
-    return {"state": PASS["state"], "guest": PASS["guest"], "holder": PASS["holder"], "left": left, "waits": waits}
+    # as: the profile the holder's controller plays as (the one in front when the request came).
+    return {"state": PASS["state"], "guest": PASS["guest"], "holder": PASS["holder"], "as": held[0]["as"], "left": left,
+            "waits": waits}
 
 
 def pass_answer(body):
@@ -214,6 +217,10 @@ def pass_answer(body):
         return 400, {"error": "check the action and device"}
     if uuid not in {d["uuid"] for d in devices_now()}:
         return 400, {"error": "no such device"}
+    # An answer past the 90 s gets the expired request, as on the host (PassControl::answer), not "no request waits".
+    if PASS["state"] == "pending" and time.time() - PASS["at"] > 90 and action != "take_back":
+        PASS.update(state="idle", at=time.time())
+        return 400, {"error": "the request for the controller expired"}
     state = pass_now()["state"]
     wanted = "guest" if action == "take_back" else "pending"
     if state != wanted:

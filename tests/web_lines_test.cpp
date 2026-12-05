@@ -67,6 +67,7 @@ int main() {
     assert(passing.pass && passing.pass->at("state") == "pending" && passing.pass->at("guest") == "ABC-1" &&
            passing.pass->at("left") == "40");
     assert(seats({"pass state=pending", "pass state=guest guest=ABC-1"}).pass->at("state") == "guest");
+    assert(seats({"pass state=guest guest=ABC-1 holder=ABC-2 as=1b1d9381 left=- waits=0"}).pass->at("as") == "1b1d9381");
     assert(!seats({"pass guest=ABC-1", "pass"}).pass);
 
     // LINKS: a list of numbers with "-" for an unknown one.

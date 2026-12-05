@@ -53,12 +53,15 @@ struct ProfileFacts {
 
 // Passing the controller (input/pass_control.hpp): no request, one waiting for the holder's answer, or a guest driving
 // the holder's controller; the two devices by uuid (empty for none or one the host doesn't know), the seconds left to
-// answer (-1 when nothing waits) and whether the guest's input waits for a game in front (only while it drives).
+// answer (-1 when nothing waits), whether the guest's input waits for a game in front (only while it drives), and the
+// profile the holder's controller plays as (the one in front when the request came; 0 when unknown): the guest plays as
+// it while it drives, and the holder's controller in it is the one passed.
 struct PassFacts {
     PassState state = PassState::idle;
     std::string guest, holder;
     long long left_s = -1;
     bool waits = false;
+    uint32_t as = 0;
 };
 
 struct SeatFacts {
@@ -151,15 +154,17 @@ inline std::string profile_line(const ProfileFacts &profile) {
            " controllers=" + (profile.controllers < 0 ? std::string("-") : std::to_string(profile.controllers));
 }
 
-// "pass state=<idle|pending|guest> guest=<uuid|-> holder=<uuid|-> left=<seconds|-> waits=<0|1>": SEATS, after "OK ".
-// guest and holder while a request waits or a turn runs; left while a request waits; waits 1 while the guest drives and
-// its input is held back because no game is in front (a media app, the store and the home screen alike).
+// "pass state=<idle|pending|guest> guest=<uuid|-> holder=<uuid|-> as=<id|-> left=<seconds|-> waits=<0|1>": SEATS, after
+// "OK ". guest, holder and as (the profile the holder's controller plays as, hex as in USERS) while a request waits or a
+// turn runs; left while a request waits; waits 1 while the guest drives and its input is held back because no game is in
+// front (a media app, the store and the home screen alike).
 inline std::string pass_line(const PassFacts &pass) {
     static constexpr const char *states[] = {"idle", "pending", "guest"};
     const bool idle = pass.state == PassState::idle;
     return std::string("pass state=") + states[static_cast<int>(pass.state)] +
            " guest=" + (idle ? std::string("-") : seat_detail::word(pass.guest)) +
            " holder=" + (idle ? std::string("-") : seat_detail::word(pass.holder)) +
+           " as=" + seat_detail::user(idle ? 0 : pass.as) +
            " left=" + seat_detail::seconds(pass.state == PassState::pending ? pass.left_s : -1) +
            " waits=" + (pass.state == PassState::guest && pass.waits ? "1" : "0");
 }
