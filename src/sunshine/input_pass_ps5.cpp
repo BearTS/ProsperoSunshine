@@ -288,7 +288,10 @@ void pass_tick(input_raw_t &input) {
     // nothing: PassControl::ask would drop it, so the console isn't asked about it either.
     for (const int nr : input.pass.asking(now))
         if (!input.pass.guest_device_is(input.owner[nr])) apply_pass(input, input.pass.ask(pass_ask(input, nr, now), now));
-    if (input.pass.current() == prospero::PassState::idle) return;
+    if (input.pass.current() == prospero::PassState::idle) {
+        input.pass_left_looks = 0;
+        return;
+    }
     const int h = input.pass.holder();
     // The game left the front during a turn: the holder's controller lets go at once of what the guest held. Once a game
     // is back, the guest's touch and motion go through again, as its buttons do with its next state.
@@ -302,16 +305,22 @@ void pass_tick(input_raw_t &input) {
     }
     // Once a second while a request waits or a turn runs: the holder's controller is still there, its device still
     // streams, and it still plays as the profile in front (prospero::holder_check). Its going is told where it goes
-    // (pass_pad_gone); this is the net under that, and under a controller kept on the console after its stream ended.
+    // (pass_pad_gone); this is the net under that, and under a controller kept on the console after its stream ended. That
+    // one counts at the second look in a row: the list is up to a second old, and a reconnect (rebind_gamepad, which says
+    // so) can fall between its stream's end and its next one.
     if (now - input.pass_checked < 1s) return;
     input.pass_checked = now;
     uint32_t front = 0;
     const bool pad = input.pads[h] != nullptr;
     if (pad && ps_profile_foreground(&front) != 0) front = 0;
-    switch (prospero::holder_check(pad, streams(input, h), front, pad ? plays_as(input, h) : 0)) {
+    const auto check = prospero::holder_check(pad, streams(input, h), front, pad ? plays_as(input, h) : 0);
+    input.pass_left_looks = check == prospero::HolderCheck::left ? input.pass_left_looks + 1 : 0;
+    switch (check) {
     case prospero::HolderCheck::holds: break;
     case prospero::HolderCheck::pad_gone: pass_pad_gone(input, h); break;
     case prospero::HolderCheck::left:
+        if (input.pass_left_looks < 2) break;
+        input.pass_left_looks = 0;
         BOOST_LOG(info) << "PS5 pass: the holder's stream ended, its controller is still on the console"sv;
         apply_pass(input, input.pass.pad_gone(h));  // the guest lets go of it, and it rests from neutral
         break;

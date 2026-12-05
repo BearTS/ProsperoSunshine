@@ -437,6 +437,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     // and lasted 3 s, or the web page's), a tap counts only when its press began after what it answers, a take back always
     // works, and a request never outlives its 90 s.
     {
+        // Its own reader of the whole input, as the blocks above use up the shared one: a turn needs a long run of steps.
+        FuzzedDataProvider pass_in(data, size);
         PassControl<4> pass;
         auto now = clock_type::time_point() + std::chrono::hours(1);
         static const char *const devices[] = {"a", "b", "c", ""};
@@ -501,11 +503,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             const long long left = pass.seconds_left(now);
             FUZZ_CHECK(pass.current() == PassState::pending ? left >= 0 && left <= 90 : left == -1);
         };
-        while (in.remaining_bytes() > 0) {
-            now += in.ConsumeBool() ? std::chrono::milliseconds(in.ConsumeIntegralInRange<int>(0, 3000))
-                                    : std::chrono::milliseconds(in.ConsumeIntegralInRange<int>(0, 100000));
+        while (pass_in.remaining_bytes() > 0) {
+            now += pass_in.ConsumeBool() ? std::chrono::milliseconds(pass_in.ConsumeIntegralInRange<int>(0, 3000))
+                                         : std::chrono::milliseconds(pass_in.ConsumeIntegralInRange<int>(0, 100000));
             const PassState before = pass.current();
-            const auto nr = in.ConsumeIntegralInRange<std::size_t>(0, 4);  // 4 is out of range
+            const auto nr = pass_in.ConsumeIntegralInRange<std::size_t>(0, 4);  // 4 is out of range
             // A client's state, with what it answers checked against when its press began.
             const auto state = [&](std::size_t slot, uint32_t buttons, PassState was) {
                 const auto give_first = slot < 4 ? give.first[slot] : std::nullopt;
@@ -519,10 +521,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                     FUZZ_CHECK(request && decline_first && *decline_first >= *request);
                 check(step, was);
             };
-            switch (in.ConsumeIntegralInRange<int>(0, 7)) {
+            switch (pass_in.ConsumeIntegralInRange<int>(0, 7)) {
             case 0: {
-                const uint32_t buttons =
-                    in.ConsumeBool() ? chords[in.ConsumeIntegralInRange<std::size_t>(0, 6)] : in.ConsumeIntegral<uint32_t>();
+                const uint32_t buttons = pass_in.ConsumeBool() ? chords[pass_in.ConsumeIntegralInRange<std::size_t>(0, 6)]
+                                                               : pass_in.ConsumeIntegral<uint32_t>();
                 state(nr, buttons, before);
                 break;
             }
@@ -544,12 +546,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             case 2:
             case 3: {
                 PassAsk asked;
-                asked.slot = in.ConsumeIntegralInRange<int>(-1, 4);
-                asked.device = devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)];
-                asked.watches = in.ConsumeBool();
-                asked.holder_kind = static_cast<PassAsk::Holder>(in.ConsumeIntegralInRange<int>(0, 3));
-                asked.holder = in.ConsumeIntegralInRange<int>(-1, 4);
-                asked.holder_device = devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)];
+                asked.slot = pass_in.ConsumeIntegralInRange<int>(-1, 4);
+                asked.device = devices[pass_in.ConsumeIntegralInRange<std::size_t>(0, 3)];
+                asked.watches = pass_in.ConsumeBool();
+                asked.holder_kind = static_cast<PassAsk::Holder>(pass_in.ConsumeIntegralInRange<int>(0, 3));
+                asked.holder = pass_in.ConsumeIntegralInRange<int>(-1, 4);
+                asked.holder_device = devices[pass_in.ConsumeIntegralInRange<std::size_t>(0, 3)];
                 for (const int slot : pass.asking(now)) FUZZ_CHECK(slot >= 0 && slot < 4);
                 const PassStep step = pass.ask(asked, now);
                 check(step, before);
@@ -560,8 +562,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             }
             case 4: {
                 PassAnswer result{};
-                const auto action = static_cast<PassAction>(in.ConsumeIntegralInRange<int>(0, 2));
-                check(pass.answer(action, devices[in.ConsumeIntegralInRange<std::size_t>(0, 3)], result, now), before);
+                const auto action = static_cast<PassAction>(pass_in.ConsumeIntegralInRange<int>(0, 2));
+                check(pass.answer(action, devices[pass_in.ConsumeIntegralInRange<std::size_t>(0, 3)], result, now), before);
                 (void)pass_answer_line(action, result);
                 break;
             }
@@ -569,7 +571,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             case 6:
                 give.clear(nr);
                 decline.clear(nr);
-                check(pass.slot_gone(nr, in.ConsumeBool()), before);
+                check(pass.slot_gone(nr, pass_in.ConsumeBool()), before);
                 break;
             case 7:
                 // The holder's tap of Up+Square always takes the controller back.
@@ -579,7 +581,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                     if (pass.current() == PassState::guest) {
                         now += std::chrono::milliseconds(1);
                         state(holder, pass::give_chord, pass.current());
-                        now += std::chrono::milliseconds(in.ConsumeIntegralInRange<int>(0, 500));
+                        now += std::chrono::milliseconds(pass_in.ConsumeIntegralInRange<int>(0, 500));
                         state(holder, 0, PassState::guest);
                     }
                     FUZZ_CHECK(pass.current() == PassState::idle);

@@ -222,6 +222,7 @@ struct input_raw_t {
     // the holder's device still streams.
     std::vector<std::string> streaming;
     bool streaming_known = false;
+    int pass_left_looks = 0;  // the holder's device seen not streaming at that many looks in a row (pass_tick)
 };
 
 // A paired device by its certificate: its uuid (what device_profiles.txt goes by) and its name, for notifications.
